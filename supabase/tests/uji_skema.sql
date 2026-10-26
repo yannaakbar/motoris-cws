@@ -1,0 +1,309 @@
+-- Uji skema & RLS. Jalankan HANYA di database lokal (supabase start / psql), JANGAN di produksi: membuat data uji.
+-- psql "$DB_URL_LOKAL" -f supabase/tests/uji_skema.sql
+\set ON_ERROR_STOP 1
+\set QUIET 1
+create or replace function pg_temp.cek(kondisi boolean, nama text) returns void language plpgsql as $$
+begin
+  if not kondisi then raise exception 'GAGAL: %', nama; end if;
+  raise notice 'OK  %', nama;
+end $$;
+
+-- 1. RLS aktif di semua tabel public
+select pg_temp.cek(
+  not exists (select 1 from pg_tables where schemaname='public' and not rowsecurity),
+  'RLS aktif di semua tabel public');
+
+-- 2. Helper hitung
+select pg_temp.cek(public.hitung_hari_kerja('2026-03-01','2026-04-04') = 25, 'HK 1 Mar–4 Apr 2026 = 25');
+select pg_temp.cek(public.hitung_hari_kerja('2026-10-24','2026-10-25') = 0,  'HK Sabtu–Minggu = 0');
+select pg_temp.cek(public.hitung_hari_kerja('2026-10-26','2026-10-30') = 5,  'HK Senin–Jumat = 5');
+select pg_temp.cek((select count(*) from produk) = 30, 'Seed 30 produk');
+select pg_temp.cek((select count(*) from produk where is_flat) = 13, 'Seed 13 produk flat');
+select pg_temp.cek((select sum(nominal) from aturan_insentif where periode_id is null) = 500000, 'Insentif maksimal 500.000');
+
+-- 3. Akun
+insert into auth.users (id, email, raw_app_meta_data) values
+ ('00000000-0000-0000-0000-0000000000a1','admin@cws.test','{"role":"admin","nama":"Admin CWS"}'),
+ ('00000000-0000-0000-0000-0000000000b1','budi@cws.test','{"role":"motoris","nama":"Budi","id_karyawan":"KRY001"}'),
+ ('00000000-0000-0000-0000-0000000000b2','cici@cws.test','{"role":"motoris","nama":"Cici","id_karyawan":"KRY002"}');
+insert into auth.users (id, email, raw_user_meta_data) values
+ ('00000000-0000-0000-0000-0000000000c1','penyusup@x.test','{"role":"admin"}');
+select pg_temp.cek((select count(*) from profiles) = 3, 'Profil dibuat dari app_metadata saja (user_metadata diabaikan)');
+update profiles set bank = 'BCA' where id_karyawan = 'KRY001';
+
+-- 4. Data uji sebagai admin
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai)
+values ('11111111-0000-0000-0000-000000000001', 10, 2026, '2026-10-01', '2026-10-31');
+select pg_temp.cek((select hk_target from periode_kpi) = 22, 'hk_target Okt 2026 otomatis = 22');
+
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk) values
+ ('11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1', 20,10,5,60,40,30,22),
+ ('11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b2', 20,10,5,60,40,30,22);
+
+insert into rekap_harian (id, karyawan_id, tanggal, call, ec_p1, ec_p2, tunai_gonusa, transfer, biaya)
+values ('22222222-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1','2026-10-26', 45, 22, 11, 42600, 100000, 15000),
+       ('22222222-0000-0000-0000-000000000002','00000000-0000-0000-0000-0000000000b2','2026-10-26', 30, 10, 5, 0, 0, 0);
+insert into rekap_harian_item (rekap_id, produk_id, ec, qty)
+select '22222222-0000-0000-0000-000000000001', id, x.ec, x.qty
+from (values ('DSP',4,10),('DCK',3,5),('KOP',2,3)) x(kode,ec,qty) join produk p on p.kode = x.kode;
+
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty, ref_id)
+select '00000000-0000-0000-0000-0000000000b1', p.id, '2026-10-26', x.jenis::jenis_mutasi_stok, x.qty, null
+from (values ('DSP','bon_awal',10),('DSP','penambahan',5),('DSP','terjual',-10)) x(kode,jenis,qty) join produk p on p.kode = x.kode;
+
+insert into realisasi_kpi (periode_id, karyawan_id, ec_p1, call, kopi, hk_aktual, status_kpi) values
+ ('11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1', 22, 45, 3, 1, 'gugur');
+
+insert into insentif (id, periode_id, karyawan_id, status_kpi, insentif_ec_p1, total) values
+ ('33333333-0000-0000-0000-000000000001','11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1','lolos',150000,150000);
+
+insert into slip_gaji (id, karyawan_id, bulan, tahun, parameter_gaji_id, hk_target, hk_aktual,
+  gaji_pokok, uang_bensin, uang_makan, tunjangan_tetap, insentif, total_penerimaan,
+  bpjs_tk, bpjs_kes, jaminan, biaya_transfer, total_potongan, diterima, status, dibayar_pada, pdf_path)
+values
+ ('44444444-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1', 9, 2026,
+  public.parameter_gaji_untuk_bulan(9, 2026), 22, 20, 1650000, 500000, 450000, 350000, 0, 2950000,
+  71081, 23694, 100000, 0, 194775, 2755225, 'dibayar', '2026-09-30',
+  '00000000-0000-0000-0000-0000000000b1/44444444-0000-0000-0000-000000000001.pdf'),
+ ('44444444-0000-0000-0000-000000000002','00000000-0000-0000-0000-0000000000b1', 10, 2026,
+  public.parameter_gaji_untuk_bulan(10, 2026), 22, 0, 0,0,0,0,0,0, 0,0,0,0,0,0, 'draft', null,
+  '00000000-0000-0000-0000-0000000000b1/44444444-0000-0000-0000-000000000002.pdf');
+
+insert into storage.objects (bucket_id, name) values
+ ('slip-gaji','00000000-0000-0000-0000-0000000000b1/44444444-0000-0000-0000-000000000001.pdf'),
+ ('slip-gaji','00000000-0000-0000-0000-0000000000b1/44444444-0000-0000-0000-000000000002.pdf');
+
+-- Koreksi target oleh admin dengan alasan → audit
+select set_config('app.alasan', 'Revisi target dari SPV', true);
+update target_kpi set call = 42 where karyawan_id = '00000000-0000-0000-0000-0000000000b1';
+-- Hitung ulang realisasi otomatis (bukan override) → tidak diaudit
+update realisasi_kpi set call = 46;
+select pg_temp.cek((select count(*) from audit_log where tabel='target_kpi' and aksi='UPDATE' and alasan='Revisi target dari SPV') = 1, 'Audit koreksi target + alasan');
+select pg_temp.cek((select count(*) from audit_log where tabel='realisasi_kpi') = 0, 'Realisasi otomatis tidak diaudit');
+select pg_temp.cek((select count(*) from audit_log where tabel='rekap_harian') = 2, 'Rekap yang ditulis admin diaudit');
+commit;
+
+-- 5. Nilai turunan
+select pg_temp.cek((select total_nominal_rokok from v_rekap_harian_total where id='22222222-0000-0000-0000-000000000001') = 311000, 'Nominal rokok 10×22.900 + 5×16.400 = 311.000');
+select pg_temp.cek((select total_qty_rokok from v_rekap_harian_total where id='22222222-0000-0000-0000-000000000001') = 15, 'QTY rokok = 15 (Kopi tidak ikut)');
+select pg_temp.cek((select total_qty_kopi from v_rekap_harian_total where id='22222222-0000-0000-0000-000000000001') = 3, 'QTY Kopi = 3');
+select pg_temp.cek((select total_ec_gdp from v_rekap_harian_total where id='22222222-0000-0000-0000-000000000001') = 4, 'EC GDP = EC D SUPER = 4');
+select pg_temp.cek((select (bon_awal, penambahan, terjual, sisa) = (10,5,10,5) from v_stok_harian v join produk p on p.id=v.produk_id where p.kode='DSP'), 'Stok DSP: bon 10 + tambah 5 − terjual 10 = 5');
+select pg_temp.cek(public.harga_produk_pada((select id from produk where kode='DSP'), '2024-12-31') is null, 'Harga sebelum berlaku = null');
+insert into produk_harga (produk_id, harga, berlaku_mulai) select id, 23500, '2026-11-01' from produk where kode='DSP';
+select pg_temp.cek(public.harga_produk_pada((select id from produk where kode='DSP'), '2026-10-31') = 22900
+               and public.harga_produk_pada((select id from produk where kode='DSP'), '2026-11-01') = 23500, 'Riwayat harga per tanggal');
+
+-- 6. RLS motoris Budi
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek((select count(*) from profiles) = 1, 'Motoris: hanya profil sendiri');
+select pg_temp.cek((select count(*) from target_kpi) = 1, 'Motoris: hanya target sendiri');
+select pg_temp.cek((select count(*) from rekap_harian) = 1, 'Motoris: hanya rekap sendiri');
+select pg_temp.cek((select count(*) from rekap_harian_item) = 3, 'Motoris: item rekap sendiri');
+select pg_temp.cek((select count(*) from stok_mutasi) = 3, 'Motoris: stok sendiri');
+select pg_temp.cek((select count(*) from insentif) = 1, 'Motoris: insentif sendiri');
+select pg_temp.cek((select count(*) from slip_gaji) = 1, 'Motoris: slip draft tersembunyi, yang dibayar tampil');
+select pg_temp.cek((select count(*) from storage.objects) = 1, 'Motoris: PDF slip draft tidak bisa diakses');
+select pg_temp.cek((select count(*) from produk) = 30, 'Motoris: boleh baca produk');
+select pg_temp.cek((select count(*) from audit_log) = 0, 'Motoris: audit tertutup');
+select pg_temp.cek((select count(*) from parameter_gaji) = 0, 'Motoris: parameter gaji tertutup');
+select pg_temp.cek((select count(*) from aturan_insentif) = 0, 'Motoris: aturan insentif tertutup');
+select pg_temp.cek((select count(*) from outlet) = 0, 'Motoris: outlet tertutup');
+update profiles set role = 'admin' where id = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek((select role from profiles) = 'motoris', 'Motoris tidak bisa menaikkan role');
+update slip_gaji set diterima = 99999999;
+select pg_temp.cek((select diterima from slip_gaji) = 2755225, 'Motoris tidak bisa ubah slip');
+commit;
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  insert into rekap_harian (karyawan_id, tanggal) values ('00000000-0000-0000-0000-0000000000b1','2026-10-27');
+  raise exception 'GAGAL: motoris bisa insert rekap langsung';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa insert rekap langsung (harus lewat fungsi server)';
+end $$;
+
+-- 7. Constraint
+do $$ begin
+  insert into periode_kpi (bulan, tahun, tgl_mulai, tgl_selesai) values (11, 2026, '2026-11-01', '2026-11-30');
+  raise exception 'GAGAL: dua periode aktif';
+exception when unique_violation then raise notice 'OK  Hanya satu periode aktif';
+end $$;
+do $$ begin
+  insert into periode_kpi (bulan, tahun, tgl_mulai, tgl_selesai, status) values (11, 2026, '2026-10-30', '2026-11-30', 'nonaktif');
+  raise exception 'GAGAL: periode bertumpuk';
+exception when exclusion_violation then raise notice 'OK  Periode tidak boleh bertumpuk';
+end $$;
+do $$ begin
+  update insentif set total = 1;
+  raise exception 'GAGAL: total insentif tidak konsisten';
+exception when check_violation then raise notice 'OK  Total insentif harus = jumlah komponen';
+end $$;
+do $$ begin
+  update realisasi_kpi set is_override = true;
+  raise exception 'GAGAL: override tanpa alasan';
+exception when check_violation then raise notice 'OK  Override realisasi wajib alasan';
+end $$;
+do $$ begin
+  insert into parameter_gaji (berlaku_mulai, gaji_pokok_harian, uang_bensin_harian, uang_makan_harian, tunjangan_tetap, dasar_upah_bpjs, persen_bpjs_tk, persen_bpjs_kes, jaminan, biaya_transfer_non_bca)
+  values ('2026-11-15', 1,1,1,1,1,1,1,1,1);
+  raise exception 'GAGAL: parameter gaji tengah bulan';
+exception when check_violation then raise notice 'OK  Parameter gaji berlaku per awal bulan';
+end $$;
+do $$ begin
+  insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty)
+  select '00000000-0000-0000-0000-0000000000b1', id, '2026-10-26', 'bon_awal', 3 from produk where kode='DSP';
+  raise exception 'GAGAL: bon awal ganda';
+exception when unique_violation then raise notice 'OK  Bon awal satu baris per karyawan/produk/hari';
+end $$;
+
+-- 8. Motoris nonaktif kehilangan akses
+update profiles set status = 'nonaktif' where id_karyawan = 'KRY001';
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek((select count(*) from rekap_harian) + (select count(*) from slip_gaji) + (select count(*) from produk) = 0, 'Motoris nonaktif tidak melihat data');
+commit;
+
+-- 9. Anon tidak melihat apa pun
+begin;
+set local role anon;
+select pg_temp.cek((select count(*) from produk) + (select count(*) from profiles) = 0, 'Anon tidak melihat data');
+commit;
+
+select pg_temp.cek((select count(*) from pg_publication_tables where pubname='supabase_realtime') = 2, 'Realtime: realisasi_kpi & rekap_harian');
+-- 10. Produk Gonusa (0011)
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into produk (nama, kategori, sub_kategori, satuan) values ('TEH BOTOL UJI', 'gonusa', 'Minuman', 'botol');
+insert into produk_harga (produk_id, harga, berlaku_mulai) select id, 5000, '2026-10-01' from produk where nama = 'TEH BOTOL UJI';
+select pg_temp.cek((select kode from produk where nama = 'TEH BOTOL UJI') = 'GNS001', 'Kode Gonusa otomatis GNS001');
+select pg_temp.cek((select satuan from produk where nama = 'TEH BOTOL UJI') = 'botol', 'Satuan bebas (botol)');
+select pg_temp.cek(public.hapus_produk((select id from produk where nama = 'TEH BOTOL UJI')) = 'dihapus', 'Produk belum dipakai → dihapus permanen');
+select pg_temp.cek((select count(*) from produk where nama = 'TEH BOTOL UJI') = 0, 'Produk & harganya hilang');
+select pg_temp.cek(public.hapus_produk((select id from produk where kode = 'KOP')) = 'dinonaktifkan', 'Produk sudah dipakai rekap → dinonaktifkan');
+select pg_temp.cek((select not is_active from produk where kode = 'KOP') and (select count(*) from rekap_harian_item i join produk p on p.id = i.produk_id where p.kode = 'KOP') = 1, 'Rekap lama dengan KOP tetap utuh');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'produk' and aksi = 'DELETE') = 1, 'Hapus produk tercatat di audit');
+commit;
+
+update profiles set status = 'aktif' where id_karyawan = 'KRY001';
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.hapus_produk((select id from public.produk where kode = 'DSP'));
+  raise exception 'GAGAL: motoris bisa hapus produk';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa hapus produk';
+end $$;
+
+-- 11. Login & sesi (0012)
+-- Lockout: dipanggil anon dari form login
+begin;
+set local role anon;
+select pg_temp.cek((public.catat_login_gagal('Admin@CWS.test') ->> 'sisa_percobaan')::int = 4, 'Gagal ke-1 → sisa 4 (email tidak peka huruf besar)');
+select public.catat_login_gagal('admin@cws.test'), public.catat_login_gagal('admin@cws.test'), public.catat_login_gagal('admin@cws.test');
+select pg_temp.cek((public.cek_lockout('admin@cws.test')) = 0, 'Setelah 4 gagal belum terkunci');
+select pg_temp.cek((public.catat_login_gagal('admin@cws.test') ->> 'terkunci')::boolean, 'Gagal ke-5 → terkunci');
+select pg_temp.cek(public.cek_lockout('admin@cws.test') between 295 and 300, 'Terkunci ±5 menit');
+select pg_temp.cek((public.catat_login_gagal('admin@cws.test') ->> 'sisa_percobaan')::int = 0, 'Percobaan saat terkunci tidak dihitung ulang');
+commit;
+
+-- Login via API saat terkunci tetap ditolak di daftarkan_sesi
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","session_id":"aaaaaaaa-0000-0000-0000-000000000001","email":"admin@cws.test"}', true);
+  perform public.daftarkan_sesi('uji', '10.0.0.1');
+  raise exception 'GAGAL: daftarkan_sesi saat terkunci';
+exception when insufficient_privilege then raise notice 'OK  daftarkan_sesi ditolak saat akun terkunci';
+end $$;
+
+-- Kunci habis → hitungan mulai dari awal
+update public.login_kunci set terkunci_sampai = now() - interval '1 second' where email = 'admin@cws.test';
+select pg_temp.cek(public.cek_lockout('admin@cws.test') = 0, 'Kunci habis → boleh login');
+select pg_temp.cek((public.catat_login_gagal('admin@cws.test') ->> 'sisa_percobaan')::int = 4, 'Setelah kunci habis hitungan mulai dari awal');
+
+-- Admin login di perangkat 1
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","session_id":"aaaaaaaa-0000-0000-0000-000000000001","email":"admin@cws.test"}', true);
+select pg_temp.cek(public.daftarkan_sesi('Chrome HP', '10.0.0.1') between now() + interval '7 hours 59 minutes' and now() + interval '8 hours', 'Sesi berlaku 8 jam');
+select pg_temp.cek((select valid and alasan = 'ok' and role = 'admin' from public.cek_sesi()), 'cek_sesi valid untuk admin');
+commit;
+select pg_temp.cek(public.cek_lockout('admin@cws.test') = 0 and not exists (select 1 from public.login_kunci where email = 'admin@cws.test'), 'Login berhasil mereset hitungan gagal');
+
+-- Perangkat 2 login → perangkat 1 ditolak
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","session_id":"aaaaaaaa-0000-0000-0000-000000000002","email":"admin@cws.test"}', true);
+select public.daftarkan_sesi('Laptop', null);
+select pg_temp.cek((select valid from public.cek_sesi()), 'Perangkat 2 valid');
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","session_id":"aaaaaaaa-0000-0000-0000-000000000001","email":"admin@cws.test"}', true);
+select pg_temp.cek((select not valid and alasan = 'perangkat_lain' from public.cek_sesi()), 'Perangkat 1 ditolak: login di perangkat lain');
+select pg_temp.cek(public.perpanjang_sesi() is null, 'Perangkat 1 tidak bisa memperpanjang sesi');
+commit;
+
+-- Tetap aktif & kedaluwarsa
+update public.sesi_aktif set kedaluwarsa_pada = now() + interval '5 minutes' where user_id = '00000000-0000-0000-0000-0000000000a1';
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","session_id":"aaaaaaaa-0000-0000-0000-000000000002","email":"admin@cws.test"}', true);
+select pg_temp.cek(public.perpanjang_sesi() > now() + interval '7 hours 59 minutes', 'Tetap aktif → diperpanjang 8 jam');
+commit;
+update public.sesi_aktif set kedaluwarsa_pada = now() - interval '1 minute' where user_id = '00000000-0000-0000-0000-0000000000a1';
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000a1","session_id":"aaaaaaaa-0000-0000-0000-000000000002","email":"admin@cws.test"}', true);
+select pg_temp.cek((select not valid and alasan = 'kedaluwarsa' from public.cek_sesi()), 'Lewat 8 jam → kedaluwarsa');
+select pg_temp.cek((select alasan from public.cek_sesi()) = 'tidak_ada', 'Sesi kedaluwarsa dihapus');
+select public.daftarkan_sesi(null, 'bukan-ip');
+select public.akhiri_sesi();
+select pg_temp.cek((select alasan from public.cek_sesi()) = 'tidak_ada', 'Logout menghapus sesi (IP tidak valid diabaikan)');
+commit;
+
+-- Motoris baru wajib ganti password
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000b2","session_id":"bbbbbbbb-0000-0000-0000-000000000001","email":"cici@cws.test"}', true);
+select public.daftarkan_sesi('HP Cici', null);
+select pg_temp.cek((select valid and role = 'motoris' and wajib_ganti_password from public.cek_sesi()), 'Motoris baru: wajib ganti password');
+select public.selesai_ganti_password();
+select pg_temp.cek((select not wajib_ganti_password from public.cek_sesi()), 'Setelah ganti password flag hilang');
+commit;
+
+-- Motoris dinonaktifkan saat sesi berjalan
+update public.profiles set status = 'nonaktif' where id_karyawan = 'KRY002';
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000b2","session_id":"bbbbbbbb-0000-0000-0000-000000000001","email":"cici@cws.test"}', true);
+select pg_temp.cek((select not valid and alasan = 'nonaktif' from public.cek_sesi()), 'Motoris nonaktif langsung ditolak');
+commit;
+
+-- Akun Auth tanpa profil
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000c1","session_id":"cccccccc-0000-0000-0000-000000000001","email":"penyusup@x.test"}', true);
+  if (select alasan from public.cek_sesi()) <> 'tidak_terdaftar' then raise exception 'GAGAL: tanpa profil'; end if;
+  perform public.daftarkan_sesi(null, null);
+  raise exception 'GAGAL: akun tanpa profil bisa daftarkan sesi';
+exception when insufficient_privilege then raise notice 'OK  Akun Auth tanpa profil ditolak';
+end $$;
+
+do $$ begin
+  set local role anon;
+  perform * from public.cek_sesi();
+  raise exception 'GAGAL: anon bisa memanggil cek_sesi';
+exception when insufficient_privilege then raise notice 'OK  Anon tidak bisa memanggil fungsi sesi';
+end $$;
+
+begin;
+set local role anon;
+select pg_temp.cek((select count(*) from public.login_kunci) = 0, 'login_kunci tertutup untuk anon');
+commit;
+
+\echo SEMUA UJI LULUS

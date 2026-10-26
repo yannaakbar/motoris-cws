@@ -1,0 +1,92 @@
+# Aplikasi Motoris CWS Kuningan — Web
+
+Migrasi Apps Script + Google Sheets v1.3 (PT Cipta Wahana Sentosa) ke Next.js + Supabase.
+Dua role: **motoris** (salesman lapangan, pakai HP) dan **admin** (kantor, desktop; juga cek outlet via HP).
+
+## Sumber kebenaran
+- `docs/PRD Aplikasi Motoris CWS web.pdf` — kebutuhan per modul (4.1–4.17) dan data model (§5).
+- `docs/Project Context.pdf` — aturan bisnis v1.3 (rumus realisasi, insentif, slip) dan daftar temuan bug.
+- `docs/keputusan_proyek.md` — keputusan yang sudah dikonfirmasi admin. Ikuti ini bila berbeda dengan PRD/kode lama.
+- `docs/legacy/*.gs, *.html` — kode Apps Script lama, acuan aturan bisnis.
+- Bila permintaan bertentangan dengan PRD: sebutkan konfliknya dan tanyakan dulu.
+- Bila menemukan bug di kode lama: jangan ditiru; tandai dan usulkan perbaikan.
+- Jangan mengarang angka bisnis (nominal insentif, gaji, potongan, tarif). Ambil dari dokumen atau tanyakan.
+
+## Stack
+- Next.js App Router + TypeScript strict, Tailwind CSS, shadcn/ui, Zod.
+- Supabase: Postgres, Auth (email + password), RLS, Realtime, Storage (PDF slip). Foto outlet di Cloudflare R2.
+- Hosting gratis: Vercel Hobby + Supabase Free + R2. Jangan pakai layanan khusus Vercel (KV, Blob, Postgres, Edge Config, Cron). Kode harus portabel.
+- Next.js 16+: middleware ada di `src/proxy.ts`.
+
+## Konvensi
+- Nama tabel/kolom snake_case bahasa Indonesia sesuai PRD. Teks UI bahasa Indonesia. Nama variabel/fungsi boleh bahasa Indonesia (gaya yang sudah ada).
+- Uang = integer Rupiah (bigint). Tanggal = date/timestamptz, zona Asia/Jakarta (`public.hari_ini_jakarta()`). Periode = bulan 1–12 + tahun numerik.
+- Relasi selalu lewat id (uuid/FK), tidak pernah lewat nama.
+- Mobile-first: halaman motoris nyaman di layar 360 px.
+- Logika hitung (realisasi, insentif, slip) hanya di server: Postgres function, Server Action, atau Route Handler. Tidak pernah di client.
+- Validasi input dengan Zod di client dan server.
+
+## Database
+- Migration di `supabase/migrations/`, bernomor urut (`0013_...sql` berikutnya). Satu migration per perubahan skema; jangan ubah migration yang sudah dijalankan.
+- RLS wajib di setiap tabel baru. Helper: `public.is_admin()`, `public.is_pengguna_aktif()`. Motoris hanya data miliknya (`karyawan_id = auth.uid()`), admin semua.
+- Penulisan motoris yang menyentuh stok/realisasi lewat fungsi `security definer` (satu transaksi), bukan insert langsung.
+- Data bernilai uang tidak dihapus permanen: soft delete (`dihapus_pada`) + audit log. Alasan koreksi dikirim dengan `select set_config('app.alasan', '...', true)` di transaksi yang sama.
+- Fungsi `security definer` selalu `set search_path = ''` dan nama objek lengkap (`public.x`).
+- Uji SQL: `supabase/tests/uji_skema.sql` (hanya di DB lokal). Tambahkan uji untuk setiap fungsi/policy baru.
+
+## Desain UI
+- JANGAN meniru tampilan file HTML lama (`docs/legacy/pageadmin.html`, `pageuser.html`, `pagelogin.html`): warna, gradien gelap, sidebar, kartu, dan gaya tombolnya tidak dipakai.
+- File HTML lama hanya acuan **alur, field, urutan input, dan teks/label** — bukan acuan visual.
+- Desain baru: komponen shadcn/ui, bersih dan terang, mobile-first untuk motoris, tabel/desktop untuk admin.
+
+### Template acuan: Shadcn Admin (satnaing) — MIT
+- Sumber: https://github.com/satnaing/shadcn-admin (demo: https://shadcn.io/template/satnaing-shadcn-admin). Salinan referensi di `docs/referensi-ui/shadcn-admin/`.
+- Ambil **tampilan dan pola komponennya**: sidebar admin, header, tabel data (filter, pencarian, paginasi, toolbar), form, kartu dashboard, command menu, halaman settings.
+- JANGAN ambil struktur proyeknya: template memakai Vite + TanStack Router + Clerk. Proyek ini tetap Next.js App Router + Supabase Auth. Pindahkan komponen ke `src/components/`, ganti routing ke `next/link`/`next/navigation`.
+- Folder `docs/` harus dikecualikan dari build: tambahkan `"docs"` ke `exclude` di `tsconfig.json` dan ke ignore ESLint.
+- Pertahankan atribusi MIT: simpan file LICENSE template di `docs/referensi-ui/` dan sebut di README.
+- Layout admin: sidebar (otomatis jadi sheet/drawer di HP) seperti template.
+- Layout motoris: JANGAN pakai sidebar. Pakai header ringkas + navigasi bawah (bottom nav) 4–5 menu, target sentuh ≥ 44 px, nyaman di layar 360 px.
+- Tema default terang. Mode gelap boleh disediakan nanti, bukan prioritas.
+
+### Warna: hitam, putih, kuning sebagai aksen
+Atur lewat CSS variables tema shadcn di `src/app/globals.css` (Tailwind v4, oklch):
+- `--background`: putih `oklch(1 0 0)`; `--foreground`: hitam `oklch(0.141 0.005 285.823)` (zinc-950).
+- `--primary`: hitam (zinc-950); `--primary-foreground`: putih → tombol utama hitam teks putih.
+- `--accent` / aksen merek: kuning `oklch(0.852 0.199 91.936)` (yellow-400); `--accent-foreground`: hitam.
+- `--ring`: kuning (fokus input terlihat jelas).
+- Sidebar admin: latar hitam, teks putih, item aktif ditandai kuning.
+- Kuning hanya untuk aksen: item menu aktif, badge, highlight angka penting, garis/indikator, fokus. Jangan untuk blok teks panjang.
+- **Kontras:** jangan pernah teks kuning di atas putih (tidak terbaca, apalagi di bawah matahari). Kuning selalu sebagai latar dengan teks hitam, atau di atas latar hitam.
+- Warna status tetap terpisah dari kuning merek: hijau = tercapai/LOLOS, merah = GUGUR/galat, oranye = hampir/peringatan, abu = tanpa target. Badge achievement memakai warna status ini, bukan kuning.
+
+## Keamanan
+- Jangan simpan password; pakai Supabase Auth.
+- Service role key hanya di server (env tanpa `NEXT_PUBLIC_`), tidak pernah di kode client.
+- Hak akses dicek di RLS dan di server (layout/action memanggil `wajibPeran()`), bukan hanya di UI.
+- PDF slip di bucket private `slip-gaji`, dibagikan lewat signed URL berumur pendek.
+- Role user hanya dari `raw_app_meta_data` (diisi server), tidak pernah dari `user_metadata`.
+
+## Struktur
+- `src/lib/supabase/{client,server,proxy}.ts` — client Supabase.
+- `src/lib/auth/` — konstanta, `ambilSesi`/`wajibLogin`/`wajibPeran`, action keluar & perpanjang sesi.
+- `src/lib/validasi/` — skema Zod.
+- `src/app/admin/*`, `src/app/motoris/*` — halaman per role.
+
+## Perintah
+- `npm run dev` — jalankan lokal (http://localhost:3000).
+- `npm run build` — wajib lulus sebelum menyatakan pekerjaan selesai.
+- `npx supabase db push` — kirim migration baru ke project Supabase (setelah `supabase link`).
+
+## Cara kerja
+- Sebelum menulis kode: sebutkan modul PRD yang dikerjakan dan file yang dibuat/diubah.
+- Untuk logika hitung: sertakan contoh data uji dan hasil yang diharapkan.
+- Tanyakan dulu bila ambigu dan salah tebak mahal (skema, rumus uang, hak akses). Hal kecil: pilih default wajar dan sebutkan.
+- Jawab dalam bahasa Indonesia, ringkas.
+
+## Status
+- Database Supabase: migration 0001–0012 SUDAH dijalankan manual lewat SQL Editor; admin pertama sudah dibuat.
+  Sebelum `supabase db push` pertama kali, tandai dulu sebagai terpasang (jangan dijalankan ulang):
+  `npx supabase migration repair --status applied 0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012`
+- Kode modul 4.1 login & sesi: sudah dipasang di `src/` (Next.js 16.4, shadcn base Radix), `npm run build` lulus; belum diuji manual terhadap Supabase. `cacheComponents` sengaja tidak dinyalakan (semua halaman dinamis karena cookie sesi).
+- Berikutnya: modul 4.5 karyawan & akun (buat akun Auth, reset password admin), lalu 4.6 produk (termasuk menu Gonusa terpisah), 4.4 rekap harian.
