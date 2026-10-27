@@ -31,6 +31,26 @@ insert into auth.users (id, email, raw_user_meta_data) values
 select pg_temp.cek((select count(*) from profiles) = 3, 'Profil dibuat dari app_metadata saja (user_metadata diabaikan)');
 update profiles set bank = 'BCA' where id_karyawan = 'KRY001';
 
+-- 3a. Karyawan (0013): email unik tanpa beda huruf, bank hanya nilai tetap huruf besar
+do $$ begin
+  update public.profiles set email = 'BUDI@cws.test' where id_karyawan = 'KRY002';
+  raise exception 'GAGAL: email dobel diterima';
+exception when unique_violation then raise notice 'OK  Email dobel (beda huruf) ditolak';
+end $$;
+do $$ begin
+  update public.profiles set bank = 'bca' where id_karyawan = 'KRY002';
+  raise exception 'GAGAL: bank huruf kecil diterima';
+exception when check_violation then raise notice 'OK  Bank huruf kecil ditolak';
+end $$;
+do $$ begin
+  update public.profiles set bank = 'BANK X' where id_karyawan = 'KRY002';
+  raise exception 'GAGAL: bank di luar daftar diterima';
+exception when check_violation then raise notice 'OK  Bank di luar daftar ditolak';
+end $$;
+update profiles set bank = 'MANDIRI' where id_karyawan = 'KRY002';
+select pg_temp.cek((select bank from profiles where id_karyawan = 'KRY002') = 'MANDIRI', 'Bank MANDIRI diterima');
+update profiles set bank = null where id_karyawan = 'KRY002';
+
 -- 4. Data uji sebagai admin
 begin;
 set local role authenticated;

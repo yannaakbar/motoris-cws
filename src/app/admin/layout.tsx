@@ -3,6 +3,7 @@ import { HeaderAdmin } from "@/components/admin/header-admin";
 import { SidebarAdmin } from "@/components/admin/sidebar-admin";
 import { PeringatanSesi } from "@/components/peringatan-sesi";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { Toaster } from "@/components/ui/sonner";
 import { sisaSesiMs, wajibPeran } from "@/lib/auth/sesi";
 
 export default async function LayoutAdmin({ children }: { children: React.ReactNode }) {
@@ -21,6 +22,8 @@ export default async function LayoutAdmin({ children }: { children: React.ReactN
         </div>
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 md:p-6">{children}</main>
       </SidebarInset>
+      <Toaster theme="light" position="top-center" richColors />
+
     </SidebarProvider>
   );
 }
