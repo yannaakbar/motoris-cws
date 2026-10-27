@@ -28,6 +28,8 @@ Dua role: **motoris** (salesman lapangan, pakai HP) dan **admin** (kantor, deskt
 
 ## Database
 - Migration di `supabase/migrations/`, bernomor urut (`0013_...sql` berikutnya). Satu migration per perubahan skema; jangan ubah migration yang sudah dijalankan.
+- File migration baru dibuat manual dengan nomor 4 digit berurutan (`0013_nama.sql`, `0014_nama.sql`, ...). JANGAN pakai `supabase migration new` (membuat nama timestamp).
+- JANGAN pernah menjalankan `supabase db reset --linked` atau `supabase db pull` tanpa izin eksplisit pengguna.
 - RLS wajib di setiap tabel baru. Helper: `public.is_admin()`, `public.is_pengguna_aktif()`. Motoris hanya data miliknya (`karyawan_id = auth.uid()`), admin semua.
 - Penulisan motoris yang menyentuh stok/realisasi lewat fungsi `security definer` (satu transaksi), bukan insert langsung.
 - Data bernilai uang tidak dihapus permanen: soft delete (`dihapus_pada`) + audit log. Alasan koreksi dikirim dengan `select set_config('app.alasan', '...', true)` di transaksi yang sama.
@@ -85,8 +87,7 @@ Atur lewat CSS variables tema shadcn di `src/app/globals.css` (Tailwind v4, oklc
 - Jawab dalam bahasa Indonesia, ringkas.
 
 ## Status
-- Database Supabase: migration 0001–0012 SUDAH dijalankan manual lewat SQL Editor; admin pertama sudah dibuat.
-  Sebelum `supabase db push` pertama kali, tandai dulu sebagai terpasang (jangan dijalankan ulang):
-  `npx supabase migration repair --status applied 0001 0002 0003 0004 0005 0006 0007 0008 0009 0010 0011 0012`
+- Database Supabase: migration 0001–0012 sudah dijalankan manual lewat SQL Editor dan sudah ditandai `applied` di remote (`supabase link` + `migration repair` selesai; `migration list` lokal = remote). Admin pertama sudah dibuat.
+- Migration berikutnya (0013 dst.) dikirim dengan `npx supabase db push`.
 - Kode modul 4.1 login & sesi: sudah dipasang di `src/` (Next.js 16.4, shadcn base Radix), `npm run build` lulus; belum diuji manual terhadap Supabase. `cacheComponents` sengaja tidak dinyalakan (semua halaman dinamis karena cookie sesi).
 - Berikutnya: modul 4.5 karyawan & akun (buat akun Auth, reset password admin), lalu 4.6 produk (termasuk menu Gonusa terpisah), 4.4 rekap harian.
