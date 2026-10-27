@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { KerangkaAuth } from "@/components/kerangka-auth";
 import { PESAN_ALASAN } from "@/lib/auth/konstanta";
 import { FormLogin } from "./form-login";
 
@@ -15,16 +15,8 @@ export default async function HalamanLogin({
   const info = kunci ? (PESAN_ALASAN[kunci] ?? null) : null;
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-muted/40 p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="text-center">
-          <CardTitle className="text-xl">Aplikasi Motoris</CardTitle>
-          <CardDescription>CWS Kuningan · PT Cipta Wahana Sentosa</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FormLogin info={info} />
-        </CardContent>
-      </Card>
-    </main>
+    <KerangkaAuth judul="Masuk" deskripsi="Gunakan email dan password akun Anda.">
+      <FormLogin info={info} />
+    </KerangkaAuth>
   );
 }

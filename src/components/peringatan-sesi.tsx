@@ -52,7 +52,7 @@ export function PeringatanSesi({ sisaMs }: { sisaMs: number }) {
   return (
     <div
       role="alert"
-      className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-amber-900"
+      className="sticky top-0 z-50 flex flex-wrap items-center justify-between gap-2 border-b border-warning bg-warning px-4 py-2 text-warning-foreground"
     >
       <p className="flex items-center gap-2 text-sm">
         <Clock className="size-4 shrink-0" />
