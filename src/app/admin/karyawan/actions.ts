@@ -20,7 +20,9 @@ const BAN_NONAKTIF = "876000h";
 const PESAN = {
   idDipakai: "ID karyawan sudah dipakai.",
   emailDipakai: "Email sudah terdaftar.",
+  idAtauEmailDipakai: "ID karyawan atau email sudah dipakai.",
   tidakDitemukan: "Karyawan tidak ditemukan.",
+  profilTidakAda: "Profil karyawan tidak ditemukan. Muat ulang halaman; bila tetap terjadi, hubungi pengelola sistem.",
 } as const;
 
 type ClientSesi = Awaited<ReturnType<typeof createClient>>;
@@ -30,9 +32,15 @@ function gagal(pesan: string, galat?: GalatField): HasilAksiKaryawan {
   return { ok: false, pesan, galat };
 }
 
-// Hanya kode galat yang dicatat; tidak pernah input form atau password.
-function catatGalat(langkah: string, error: { code?: string; status?: number } | null) {
-  console.error(`[karyawan] ${langkah} gagal`, error?.code ?? error?.status ?? "tanpa_kode");
+type InfoGalat = { code?: string; status?: number; message?: string; details?: string | null };
+
+// Hanya kode, pesan, dan detail galat yang dicatat; tidak pernah password, key, atau isi form lengkap.
+function catatGalat(langkah: string, error: InfoGalat | null) {
+  console.error(`[karyawan] ${langkah} gagal`, {
+    code: error?.code ?? error?.status ?? "tanpa_kode",
+    message: error?.message ?? null,
+    details: error?.details ?? null,
+  });
 }
 
 function galatAuth(error: { code?: string; message?: string }): HasilAksiKaryawan {
@@ -46,10 +54,13 @@ function galatAuth(error: { code?: string; message?: string }): HasilAksiKaryawa
   return gagal(PESAN_GALAT_SISTEM);
 }
 
-function galatUnik(error: { code?: string; message?: string }): HasilAksiKaryawan | null {
+// 23505 = unique violation (profiles_id_karyawan_key / profiles_email_unik_idx).
+function galatUnik(error: InfoGalat): HasilAksiKaryawan | null {
   if (error.code !== "23505") return null;
-  if (error.message?.includes("email")) return gagal(PESAN.emailDipakai, { email: PESAN.emailDipakai });
-  return gagal(PESAN.idDipakai, { id_karyawan: PESAN.idDipakai });
+  const teks = `${error.message ?? ""} ${error.details ?? ""}`;
+  if (teks.includes("email")) return gagal(PESAN.idAtauEmailDipakai, { email: PESAN.emailDipakai });
+  if (teks.includes("id_karyawan")) return gagal(PESAN.idAtauEmailDipakai, { id_karyawan: PESAN.idDipakai });
+  return gagal(PESAN.idAtauEmailDipakai);
 }
 
 // Cek ID & email belum dipakai profil lain (pesan ramah sebelum menyentuh Auth).
@@ -74,12 +85,13 @@ async function cekDuplikat(supabase: ClientSesi, data: DataKaryawan, kecualiId?:
 
 // Form ini hanya mengelola akun motoris; admin dikelola lewat SQL.
 async function ambilMotoris(supabase: ClientSesi, id: string): Promise<ProfilMotoris | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .select("id, id_karyawan, nama, email, status")
     .eq("id", id)
     .eq("role", "motoris")
     .maybeSingle<ProfilMotoris>();
+  if (error) catatGalat("ambil profil", error);
   return data;
 }
 
@@ -123,21 +135,36 @@ export async function tambahKaryawan(input: InputKaryawan): Promise<HasilAksiKar
   });
   if (errBuat || !dibuat.user) return galatAuth(errBuat ?? {});
 
-  // Profil dibuat trigger buat_profil_dari_auth; lengkapi lewat sesi admin (tercatat di audit).
+  // Profil dibuat DI SINI, tidak mengandalkan trigger on_auth_user_created.
+  // auth.admin.createUser menyisipkan baris auth.users dulu lalu mengisi
+  // raw_app_meta_data.role lewat UPDATE terpisah, sedangkan trigger hanya
+  // AFTER INSERT dan mensyaratkan role → profil tidak pernah dibuat trigger.
+  // Upsert (onConflict id) tetap benar bila suatu saat trigger ikut membuat profil.
+  // Pakai sesi admin (bukan service role) agar audit log mencatat pelakunya.
   const { data: profil, error: errProfil } = await supabase
     .from("profiles")
-    .update(kolomProfil(data))
-    .eq("id", dibuat.user.id)
+    .upsert(
+      {
+        id: dibuat.user.id,
+        ...kolomProfil(data),
+        email: data.email.toLowerCase(),
+        role: "motoris",
+        status: "aktif",
+        wajib_ganti_password: true,
+      },
+      { onConflict: "id" },
+    )
     .select("id")
-    .maybeSingle();
+    .single();
 
   if (errProfil || !profil) {
-    catatGalat("lengkapi profil", errProfil);
-    // Batalkan: profil (FK on delete restrict) dulu, baru user Auth.
-    await admin.from("profiles").delete().eq("id", dibuat.user.id);
+    catatGalat("buat profil", errProfil);
+    // Batalkan: profil (FK on delete restrict) dulu bila sempat ada, baru user Auth.
+    const { error: errHapusProfil } = await admin.from("profiles").delete().eq("id", dibuat.user.id);
+    if (errHapusProfil) catatGalat("batalkan profil", errHapusProfil);
     const { error: errHapus } = await admin.auth.admin.deleteUser(dibuat.user.id);
     if (errHapus) catatGalat("batalkan user Auth", errHapus);
-    return (errProfil && galatUnik(errProfil)) ?? gagal(PESAN_GALAT_SISTEM);
+    return (errProfil && galatUnik(errProfil)) ?? gagal("Karyawan gagal ditambahkan. Silakan coba lagi.");
   }
 
   revalidatePath(PATH);
@@ -178,7 +205,7 @@ export async function editKaryawan(id: string, input: InputKaryawan): Promise<Ha
     .maybeSingle();
 
   if (errProfil || !profil) {
-    catatGalat("ubah profil", errProfil);
+    catatGalat("ubah profil", errProfil ?? { code: "profil_tidak_ditemukan" });
     if (authBerubah) {
       const { error: errBalik } = await admin.auth.admin.updateUserById(id, {
         ...(emailBerubah && lama.email ? { email: lama.email, email_confirm: true } : {}),
@@ -186,7 +213,9 @@ export async function editKaryawan(id: string, input: InputKaryawan): Promise<Ha
       });
       if (errBalik) catatGalat("kembalikan data Auth", errBalik);
     }
-    return (errProfil && galatUnik(errProfil)) ?? gagal(PESAN_GALAT_SISTEM);
+    // 0 baris ter-update tanpa error = profil hilang / tak terlihat RLS; jangan dianggap sukses.
+    if (!errProfil) return gagal(PESAN.profilTidakAda);
+    return galatUnik(errProfil) ?? gagal(PESAN_GALAT_SISTEM);
   }
 
   revalidatePath(PATH);

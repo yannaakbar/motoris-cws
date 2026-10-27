@@ -167,7 +167,8 @@ function IsiForm({ karyawan, saranId, onSelesai, onPassword }: Omit<Props, "buka
         </Field>
         <Field id="bank" label="Bank" galat={galat.bank}>
           <Select
-            value={nilai.bank || undefined}
+            // Selalu string ("" = belum dipilih → placeholder) agar Select tetap controlled.
+            value={nilai.bank ?? ""}
             onValueChange={(v) => ubah("bank", v as InputKaryawan["bank"])}
             disabled={sedangProses}
           >
