@@ -3,6 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // cacheComponents sengaja tidak dinyalakan: semua halaman bergantung pada
   // cookie sesi Supabase (render dinamis per request).
+  // Izinkan akses dev dari HP lewat IP jaringan lokal. Hanya dipakai `next dev`.
+  allowedDevOrigins: ["192.168.1.5", "192.168.*.*"],
   turbopack: {
     rules: {
       "*.css": {
