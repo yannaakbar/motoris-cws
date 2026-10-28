@@ -12,6 +12,32 @@ export function formatTanggal(tanggal: string | null | undefined): string {
   return tanggal ? formatTgl.format(new Date(`${tanggal}T00:00:00Z`)) : "—";
 }
 
+export const NAMA_BULAN = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+] as const;
+const formatAngkaId = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
+
+/** (3, 2026) → "Maret 2026" */
+export function formatPeriode(bulan: number, tahun: number): string {
+  return `${NAMA_BULAN[bulan - 1] ?? bulan} ${tahun}`;
+}
+
+/** 40.5 → "40,5"; 1200 → "1.200" */
+export function formatAngka(nilai: number | null | undefined): string {
+  return nilai == null ? "—" : formatAngkaId.format(nilai);
+}
+
 /** Tanggal hari ini zona Asia/Jakarta, format YYYY-MM-DD. Panggil di server agar seragam. */
 export function hariIniJakarta(): string {
   return formatTglJakarta.format(new Date());

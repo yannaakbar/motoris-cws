@@ -56,8 +56,8 @@ begin;
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 
-insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai)
-values ('11111111-0000-0000-0000-000000000001', 10, 2026, '2026-10-01', '2026-10-31');
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai, status)
+values ('11111111-0000-0000-0000-000000000001', 10, 2026, '2026-10-01', '2026-10-31', 'aktif');
 select pg_temp.cek((select hk_target from periode_kpi) = 22, 'hk_target Okt 2026 otomatis = 22');
 
 insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk) values
@@ -151,7 +151,7 @@ end $$;
 
 -- 7. Constraint
 do $$ begin
-  insert into periode_kpi (bulan, tahun, tgl_mulai, tgl_selesai) values (11, 2026, '2026-11-01', '2026-11-30');
+  insert into periode_kpi (bulan, tahun, tgl_mulai, tgl_selesai, status) values (11, 2026, '2026-11-01', '2026-11-30', 'aktif');
   raise exception 'GAGAL: dua periode aktif';
 exception when unique_violation then raise notice 'OK  Hanya satu periode aktif';
 end $$;
@@ -507,5 +507,206 @@ do $$ begin
   raise exception 'GAGAL: motoris bisa koreksi harga';
 exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa koreksi harga';
 end $$;
+
+-- 14. Periode & target KPI admin (0015)
+-- Data: Budi (b1) & Cici (b2) motoris aktif, Dodi (d1) nonaktif. Okt 2026 aktif dengan 2 target.
+update profiles set status = 'aktif' where id_karyawan = 'KRY002';
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai) values
+ ('11111111-0000-0000-0000-000000000003', 3, 2026, '2026-03-01', '2026-04-04'),
+ ('11111111-0000-0000-0000-000000000004', 4, 2026, '2026-04-05', '2026-04-30');
+select pg_temp.cek((select count(*) from periode_kpi where status = 'nonaktif' and bulan in (3, 4) and tahun = 2026) = 2, 'Periode baru default nonaktif');
+select pg_temp.cek((select hk_target from periode_kpi where id = '11111111-0000-0000-0000-000000000003') = 25
+               and (select hk_target from periode_kpi where id = '11111111-0000-0000-0000-000000000004') = 19,
+  'HK otomatis: Maret (1 Mar–4 Apr) = 25, April (5–30 Apr) = 19');
+select pg_temp.cek((select jumlah_target from v_periode_kpi where id = '11111111-0000-0000-0000-000000000001') = 2
+               and (select jumlah_target from v_periode_kpi where id = '11111111-0000-0000-0000-000000000003') = 0,
+  'v_periode_kpi: jumlah target terisi');
+
+select public.aktifkan_periode('11111111-0000-0000-0000-000000000003');
+select pg_temp.cek((select count(*) from periode_kpi where status = 'aktif') = 1
+               and (select status from periode_kpi where id = '11111111-0000-0000-0000-000000000003') = 'aktif'
+               and (select status from periode_kpi where id = '11111111-0000-0000-0000-000000000001') = 'nonaktif',
+  'aktifkan_periode: Maret aktif, Okt otomatis nonaktif, tetap satu aktif');
+select public.aktifkan_periode('11111111-0000-0000-0000-000000000001');
+select pg_temp.cek((select id from periode_kpi where status = 'aktif') = '11111111-0000-0000-0000-000000000001', 'aktifkan_periode kembali ke Okt');
+
+-- Insert baru tanpa alasan; hk kosong → hk_target periode; Call 2 desimal.
+select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25},
+    {"karyawan_id":"00000000-0000-0000-0000-0000000000b2","ec_p1":18,"call":35,"kopi":20}]', null)
+  = '{"ditambah":2,"diubah":0,"dilewati":0}'::jsonb, 'Simpan massal: 2 target baru tanpa alasan');
+select pg_temp.cek((select (call, hk) = (40.5::numeric, 25) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
+  'Call 40,5 tersimpan');
+select pg_temp.cek((select (ec_p2, hk) = (0::numeric, 25) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b2'),
+  'Nilai kosong = 0, HK kosong = HK target periode (25)');
+select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25}]', null)
+  = '{"ditambah":0,"diubah":0,"dilewati":1}'::jsonb, 'Nilai sama → dilewati, tanpa alasan');
+commit;
+
+-- Ubah tanpa alasan ditolak, tidak ada yang tertulis.
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
+    '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":21,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25}]', '  ');
+  raise exception 'GAGAL: ubah target tanpa alasan diterima';
+exception when invalid_parameter_value then raise notice 'OK  Ubah target wajib alasan';
+end $$;
+select pg_temp.cek((select ec_p1 from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b1') = 20,
+  'Ubah ditolak → nilai lama utuh');
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20.5}]', null);
+  raise exception 'GAGAL: EC P1 desimal diterima';
+exception when check_violation then raise notice 'OK  EC P1 desimal ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","hk":2.5}]', null);
+  raise exception 'GAGAL: HK desimal diterima';
+exception when invalid_text_representation then raise notice 'OK  HK desimal ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":-1}]', null);
+  raise exception 'GAGAL: nilai negatif diterima';
+exception when check_violation then raise notice 'OK  Nilai negatif ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000d1","call":40}]', null);
+  raise exception 'GAGAL: target untuk karyawan nonaktif diterima';
+exception when raise_exception then raise notice 'OK  Target untuk karyawan nonaktif ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000a1","call":40}]', null);
+  raise exception 'GAGAL: target untuk admin diterima';
+exception when raise_exception then raise notice 'OK  Target untuk admin ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004',
+    '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":40},{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":41}]', null);
+  raise exception 'GAGAL: karyawan dobel dalam satu simpan diterima';
+exception when invalid_text_representation then raise notice 'OK  Karyawan dobel dalam satu simpan ditolak';
+end $$;
+select pg_temp.cek((select count(*) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000004') = 0, 'Simpan gagal → April tetap kosong');
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+-- Ubah dengan alasan → audit; insert ikut di simpan yang sama.
+select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":21,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25}]',
+  'Revisi target Maret uji') = '{"ditambah":0,"diubah":1,"dilewati":0}'::jsonb, 'Ubah dengan alasan diterima');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'target_kpi' and aksi = 'UPDATE' and alasan = 'Revisi target Maret uji'
+                    and oleh = '00000000-0000-0000-0000-0000000000a1') = 1, 'Ubah target tercatat di audit dengan alasan & pelaku');
+-- Mode "lewati yang sudah ada" (salin): beda nilai tetap dilewati tanpa alasan.
+select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b2","ec_p1":99,"call":99,"kopi":99}]', null, false)
+  = '{"ditambah":0,"diubah":0,"dilewati":1}'::jsonb
+  and (select ec_p1 from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b2') = 18,
+  'p_timpa = false melewati target yang sudah ada');
+
+-- Periode ditutup: simpan ditolak; boleh dibuka kembali.
+update periode_kpi set status = 'ditutup' where id = '11111111-0000-0000-0000-000000000004';
+commit;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":40}]', null);
+  raise exception 'GAGAL: simpan target di periode ditutup diterima';
+exception when raise_exception then raise notice 'OK  Simpan target di periode ditutup ditolak';
+end $$;
+
+-- Hapus target: wajib alasan, soft delete, audit.
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.hapus_target((select id from public.target_kpi where periode_id = '11111111-0000-0000-0000-000000000003'
+                               and karyawan_id = '00000000-0000-0000-0000-0000000000b1' and dihapus_pada is null), '');
+  raise exception 'GAGAL: hapus target tanpa alasan diterima';
+exception when invalid_parameter_value then raise notice 'OK  Hapus target wajib alasan';
+end $$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+update periode_kpi set status = 'nonaktif' where id = '11111111-0000-0000-0000-000000000004';
+select pg_temp.cek((select status from periode_kpi where id = '11111111-0000-0000-0000-000000000004') = 'nonaktif', 'Periode ditutup boleh dibuka kembali');
+select public.hapus_target((select id from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003'
+                            and karyawan_id = '00000000-0000-0000-0000-0000000000b1' and dihapus_pada is null), 'Salah orang uji');
+select pg_temp.cek((select count(*) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and dihapus_pada is not null) = 1
+               and (select jumlah_target from v_periode_kpi where id = '11111111-0000-0000-0000-000000000003') = 1,
+  'Hapus target = soft delete; jumlah target terisi berkurang');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'target_kpi' and aksi = 'UPDATE' and alasan = 'Salah orang uji') = 1, 'Hapus target tercatat di audit dengan alasan');
+select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"call":40,"kopi":30}]', null)
+  = '{"ditambah":1,"diubah":0,"dilewati":0}'::jsonb, 'Setelah soft delete target boleh diisi ulang');
+-- Hapus periode: tanpa target boleh, punya target ditolak FK.
+delete from periode_kpi where id = '11111111-0000-0000-0000-000000000004';
+select pg_temp.cek(not exists (select 1 from periode_kpi where id = '11111111-0000-0000-0000-000000000004'), 'Periode tanpa target boleh dihapus');
+commit;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  delete from public.periode_kpi where id = '11111111-0000-0000-0000-000000000003';
+  raise exception 'GAGAL: periode bertarget terhapus';
+exception when foreign_key_violation then raise notice 'OK  Periode yang punya target tidak bisa dihapus (23503)';
+end $$;
+
+-- Motoris: tidak bisa menulis target / mengaktifkan periode; hanya melihat target miliknya.
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000003', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":99}]', 'Coba-coba');
+  raise exception 'GAGAL: motoris bisa simpan target';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa simpan target massal';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.aktifkan_periode('11111111-0000-0000-0000-000000000003');
+  raise exception 'GAGAL: motoris bisa aktifkan periode';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa aktifkan periode';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.hapus_target((select id from public.target_kpi limit 1), 'Coba-coba');
+  raise exception 'GAGAL: motoris bisa hapus target';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa hapus target';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  insert into public.target_kpi (periode_id, karyawan_id, call) values ('11111111-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000000b1', 99);
+  raise exception 'GAGAL: motoris bisa insert target langsung';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa insert target langsung';
+end $$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+update target_kpi set call = 99;
+select pg_temp.cek((select count(*) from target_kpi) = 2
+               and not exists (select 1 from target_kpi where karyawan_id <> '00000000-0000-0000-0000-0000000000b1' or dihapus_pada is not null),
+  'Motoris: hanya target miliknya (Okt + Maret), target terhapus & milik orang lain tersembunyi');
+select pg_temp.cek(not exists (select 1 from target_kpi where call = 99), 'Motoris tidak bisa ubah target');
+select pg_temp.cek((select count(*) from v_periode_kpi) >= 2, 'Motoris boleh membaca periode');
+commit;
 
 \echo SEMUA UJI LULUS

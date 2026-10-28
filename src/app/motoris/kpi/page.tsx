@@ -1,10 +1,92 @@
 import type { Metadata } from "next";
-import { SegeraHadir } from "@/components/segera-hadir";
+import { CalendarRange, TriangleAlert } from "lucide-react";
+import { GridTargetKpi } from "@/components/motoris/kartu-target-kpi";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { wajibPeran } from "@/lib/auth/sesi";
+import { formatPeriode, formatTanggal } from "@/lib/format";
+import { createClient } from "@/lib/supabase/server";
+import { KOLOM_TARGET, targetTidakLengkap, type BarisTarget } from "@/lib/validasi/target";
 
 export const metadata: Metadata = { title: "KPI" };
 
+type PeriodeAktif = { id: string; bulan: number; tahun: number; tgl_mulai: string; tgl_selesai: string; hk_target: number };
+
 export default async function HalamanKpi() {
   await wajibPeran("motoris");
-  return <SegeraHadir judul="KPI" />;
+  const supabase = await createClient();
+
+  const { data: periode, error } = await supabase
+    .from("periode_kpi")
+    .select("id, bulan, tahun, tgl_mulai, tgl_selesai, hk_target")
+    .eq("status", "aktif")
+    .maybeSingle<PeriodeAktif>();
+
+  if (error) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>Data KPI gagal dimuat. Tarik ke bawah atau muat ulang halaman.</AlertDescription>
+      </Alert>
+    );
+  }
+
+  if (!periode) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>KPI</CardTitle>
+          <CardDescription>Belum ada periode KPI yang aktif. Hubungi admin.</CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+
+  // RLS: motoris hanya melihat target miliknya yang belum dihapus (maksimal satu per periode).
+  const { data: target, error: galatTarget } = await supabase
+    .from("target_kpi")
+    .select(KOLOM_TARGET)
+    .eq("periode_id", periode.id)
+    .is("dihapus_pada", null)
+    .maybeSingle<BarisTarget>();
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <h1 className="text-lg font-semibold">Target KPI {formatPeriode(periode.bulan, periode.tahun)}</h1>
+        <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <CalendarRange className="size-4" />
+          {formatTanggal(periode.tgl_mulai)} – {formatTanggal(periode.tgl_selesai)} · {periode.hk_target} HK
+        </p>
+      </div>
+
+      {galatTarget ? (
+        <Alert variant="destructive">
+          <AlertDescription>Target gagal dimuat. Muat ulang halaman.</AlertDescription>
+        </Alert>
+      ) : !target ? (
+        <Alert className="border-warning">
+          <TriangleAlert className="text-warning" />
+          <AlertTitle>Target belum diisi</AlertTitle>
+          <AlertDescription>Admin belum mengisi target kamu untuk periode ini.</AlertDescription>
+        </Alert>
+      ) : (
+        <>
+          {targetTidakLengkap(target) && (
+            <Alert className="border-warning">
+              <TriangleAlert className="text-warning" />
+              <AlertTitle>Target belum lengkap</AlertTitle>
+              <AlertDescription>Target Call, Kopi, atau HK masih 0. Hubungi admin.</AlertDescription>
+            </Alert>
+          )}
+          <GridTargetKpi target={target} />
+        </>
+      )}
+
+      <Card className="border-dashed">
+        <CardContent className="py-4 text-center text-sm text-muted-foreground">
+          Realisasi, achievement, dan sisa HK akan tampil di sini.
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
