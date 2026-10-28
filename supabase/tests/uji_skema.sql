@@ -428,4 +428,84 @@ commit;
 select pg_temp.cek(exists (select 1 from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000b2'),
   'Motoris tidak bisa menghapus sesi orang lain');
 
+-- 13. Produk & harga admin (0014)
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek(
+  (select kode from public.tambah_produk('rokok', null, 'ROKOK UJI', 'ROKOK UJI 12', null, 'bks', 200, true, 5, null, 99, 18000, '2026-10-01')) like 'RKK%',
+  'Tambah produk rokok: kode otomatis RKK');
+select pg_temp.cek(
+  (select (ph.harga, ph.berlaku_mulai, ph.dibuat_oleh) = (18000::bigint, date '2026-10-01', '00000000-0000-0000-0000-0000000000a1'::uuid)
+   from produk_harga ph join produk p on p.id = ph.produk_id where p.nama = 'ROKOK UJI'),
+  'Harga awal tersimpan, dibuat_oleh = admin');
+select pg_temp.cek(
+  (select kode from public.tambah_produk('rokok', ' rku ', 'ROKOK KODE UJI', null, null, 'bks', null, false, null, 'gdp', 0, 15000, null)) = 'RKU',
+  'Kode manual dirapikan (huruf besar, tanpa spasi)');
+select pg_temp.cek(
+  (select berlaku_mulai from produk_harga ph join produk p on p.id = ph.produk_id where p.kode = 'RKU') = public.hari_ini_jakarta(),
+  'Tanggal berlaku kosong → hari ini WIB');
+commit;
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.tambah_produk('gonusa', null, 'GONUSA GAGAL UJI', null, null, 'pcs', null, false, null, null, 0, 0, '2026-10-01');
+  raise exception 'GAGAL: harga 0 diterima';
+exception when check_violation then raise notice 'OK  Harga 0 ditolak';
+end $$;
+select pg_temp.cek(not exists (select 1 from produk where nama = 'GONUSA GAGAL UJI'), 'Harga gagal → produk tidak tertinggal');
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.tambah_produk('rokok', null, 'ROKOK KOPI UJI', null, null, 'bks', null, false, null, 'kopi', 0, 10000, null);
+  raise exception 'GAGAL: rokok berperan kopi diterima';
+exception when check_violation then raise notice 'OK  Peran kopi hanya untuk Gonusa';
+end $$;
+
+-- Koreksi salah ketik: DSP 22.900 (2025-01-01) → 22.950; rekap lama tetap 22.900 (snapshot).
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.koreksi_harga_produk(
+    (select ph.id from public.produk_harga ph join public.produk p on p.id = ph.produk_id where p.kode = 'DSP' and ph.berlaku_mulai = '2025-01-01'),
+    22950, '2025-01-01', '  ');
+  raise exception 'GAGAL: koreksi tanpa alasan diterima';
+exception when invalid_parameter_value then raise notice 'OK  Koreksi harga wajib alasan';
+end $$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.koreksi_harga_produk(
+  (select ph.id from produk_harga ph join produk p on p.id = ph.produk_id where p.kode = 'DSP' and ph.berlaku_mulai = '2025-01-01'),
+  22950, '2025-01-01', 'Salah ketik uji');
+commit;
+select pg_temp.cek(public.harga_produk_pada((select id from produk where kode = 'DSP'), '2026-10-31') = 22950, 'Koreksi harga DSP → 22.950');
+select pg_temp.cek(
+  (select count(*) from audit_log where tabel = 'produk_harga' and aksi = 'UPDATE' and alasan = 'Salah ketik uji'
+     and oleh = '00000000-0000-0000-0000-0000000000a1') = 1,
+  'Koreksi harga tercatat di audit dengan alasan & pelaku');
+select pg_temp.cek(
+  (select i.harga from rekap_harian_item i join produk p on p.id = i.produk_id
+   where p.kode = 'DSP' and i.rekap_id = '22222222-0000-0000-0000-000000000001') = 22900,
+  'Rekap lama tidak ikut berubah (harga snapshot)');
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.tambah_produk('rokok', null, 'MOTORIS UJI', null, null, 'bks', null, false, null, null, 0, 1000, null);
+  raise exception 'GAGAL: motoris bisa tambah produk';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa tambah produk';
+end $$;
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.koreksi_harga_produk((select id from public.produk_harga limit 1), 1, '2025-01-01', 'Coba-coba');
+  raise exception 'GAGAL: motoris bisa koreksi harga';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa koreksi harga';
+end $$;
+
 \echo SEMUA UJI LULUS

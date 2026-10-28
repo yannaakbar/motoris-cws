@@ -88,8 +88,10 @@ Atur lewat CSS variables tema shadcn di `src/app/globals.css` (Tailwind v4, oklc
 
 ## Status
 - Database Supabase: migration 0001–0012 sudah dijalankan manual lewat SQL Editor dan sudah ditandai `applied` di remote (`supabase link` + `migration repair` selesai; `migration list` lokal = remote). Admin pertama sudah dibuat.
-- 0013 (email profil unik, nilai bank tetap) sudah dikirim dengan `npx supabase db push --linked`. Migration berikutnya: 0014. Uji SQL lokal belum dijalankan (Docker belum aktif).
+- 0013 (email profil unik, nilai bank tetap) sudah dikirim dengan `npx supabase db push --linked`. Uji SQL lokal belum dijalankan (Docker belum aktif).
+- 0014 (`tambah_produk`, `koreksi_harga_produk`, harga > 0, peran KPI per kategori) sudah ditulis + uji di `uji_skema.sql` bagian 13, **belum di-push** (pengguna mengirimnya terpisah). Migration berikutnya: 0015.
+- Modul 4.6 produk: `/admin/produk-rokok` dan `/admin/produk-gonusa` (komponen di `src/components/admin/produk/`, Server Action bersama di `src/app/admin/_produk/actions.ts`). Tambah produk & koreksi harga butuh 0014. Build lulus; belum diuji manual terhadap Supabase.
 - Modul 4.5 karyawan & akun: `/admin/karyawan` + Server Action di `src/app/admin/karyawan/actions.ts`; service role di `src/lib/supabase/admin.ts` (server-only, hanya untuk `auth.admin.*`; tulis tabel tetap via sesi admin agar audit mencatat pelaku). Build lulus; belum diuji manual terhadap Supabase.
 - Kode modul 4.1 login & sesi: sudah dipasang di `src/` (Next.js 16.4, shadcn base Radix), `npm run build` lulus; belum diuji manual terhadap Supabase. `cacheComponents` sengaja tidak dinyalakan (semua halaman dinamis karena cookie sesi).
 - Tema & layout (keputusan No. 7 & 8): tema hitam/putih/kuning + token status (`success`, `warning`, `destructive`, `muted`) di `globals.css`; layout admin = sidebar shadcn (`src/components/admin/`, menu di `menu-admin.ts`), layout motoris = header + navigasi bawah (`src/components/motoris/`). Halaman menu yang belum dibuat memakai `<SegeraHadir>`.
-- Berikutnya: 4.6 produk (termasuk menu Gonusa terpisah), lalu 4.4 rekap harian.
+- Berikutnya: 4.4 rekap harian.
