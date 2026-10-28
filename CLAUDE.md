@@ -90,7 +90,7 @@ Atur lewat CSS variables tema shadcn di `src/app/globals.css` (Tailwind v4, oklc
 - Database Supabase: migration 0001–0012 sudah dijalankan manual lewat SQL Editor dan sudah ditandai `applied` di remote (`supabase link` + `migration repair` selesai; `migration list` lokal = remote). Admin pertama sudah dibuat.
 - 0013 (email profil unik, nilai bank tetap) sudah dikirim dengan `npx supabase db push --linked`. Uji SQL lokal belum dijalankan (Docker belum aktif).
 - 0014 (`tambah_produk`, `koreksi_harga_produk`, harga > 0, peran KPI per kategori) sudah ditulis + uji di `uji_skema.sql` bagian 13, **belum di-push** (pengguna mengirimnya terpisah).
-- 0015 (periode default nonaktif, `aktifkan_periode`, `v_periode_kpi`, target bulat kecuali Call, `simpan_target_massal`, `hapus_target`) + uji bagian 14, **belum di-push**. Migration berikutnya: 0016.
+- 0015 (periode default nonaktif, `aktifkan_periode`, `v_periode_kpi`, semua target bulat, `simpan_target_massal`, `hapus_target`) + uji bagian 14, **belum di-push**. Migration berikutnya: 0016.
 - Modul 4.8/4.9: `/admin/periode-kpi`, `/admin/target-kpi` (edit tabel, salin, import CSV via id_karyawan), `/motoris/kpi` (target periode aktif). Komponen di `src/components/admin/{periode,target}/`. Butuh 0015. Build lulus; belum diuji manual terhadap Supabase.
 - TODO modul rekap (4.4/4.10): kunci rekap/target/realisasi periode `ditutup` di level tabel. Sekarang hanya `simpan_target_massal`/`hapus_target` dan UI target yang menolak periode ditutup.
 - Modul 4.6 produk: `/admin/produk-rokok` dan `/admin/produk-gonusa` (komponen di `src/components/admin/produk/`, Server Action bersama di `src/app/admin/_produk/actions.ts`). Tambah produk & koreksi harga butuh 0014. Build lulus; belum diuji manual terhadap Supabase.
@@ -98,4 +98,4 @@ Atur lewat CSS variables tema shadcn di `src/app/globals.css` (Tailwind v4, oklc
 - Kode modul 4.1 login & sesi: sudah dipasang di `src/` (Next.js 16.4, shadcn base Radix), `npm run build` lulus; belum diuji manual terhadap Supabase. `cacheComponents` sengaja tidak dinyalakan (semua halaman dinamis karena cookie sesi).
 - Tema & layout (keputusan No. 7 & 8): tema hitam/putih/kuning + token status (`success`, `warning`, `destructive`, `muted`) di `globals.css`; layout admin = sidebar shadcn (`src/components/admin/`, menu di `menu-admin.ts`), layout motoris = header + navigasi bawah (`src/components/motoris/`). Halaman menu yang belum dibuat memakai `<SegeraHadir>`.
 - Berikutnya: 4.4 rekap harian.
-- Keputusan sesi 28 Okt 2026: salin target → HK = HK target periode tujuan; periode ditutup boleh dibuka admin; EC P1/P2/GDP, Omset, Kopi, HK bilangan bulat (Call 2 desimal).
+- Keputusan sesi 28 Okt 2026: salin target → HK = HK target periode tujuan; periode ditutup boleh dibuka admin; SEMUA target KPI bilangan bulat termasuk Call (EC P1/P2/GDP, Omset, Call, Kopi, HK). `realisasi_kpi` tetap numeric 2 desimal, menunggu keputusan modul rekap.

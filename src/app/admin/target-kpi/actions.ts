@@ -54,7 +54,7 @@ function galatDb(langkah: string, error: InfoGalat): HasilAksiTarget & { ok: fal
   if (error.code === "22023") return gagal(error.message ?? PESAN.perluAlasan, true);
   // Pesan P0001/P0002 ditulis ramah di fungsi Postgres (mis. "Karyawan KRY004 bukan motoris aktif").
   if (error.code === "P0001" || error.code === "P0002") return gagal(error.message ?? PESAN_GALAT_SISTEM);
-  if (error.code === "23514" || error.code === "22P02") return gagal("Ada nilai target yang tidak valid (negatif atau desimal). Periksa kembali.");
+  if (error.code === "23514" || error.code === "22P02") return gagal("Ada nilai target yang tidak valid (negatif atau bukan bilangan bulat). Periksa kembali.");
   if (error.code === "23505") return gagal("Target baru saja diubah dari tempat lain. Muat ulang lalu coba lagi.");
   if (error.code === "42501") return gagal("Akses ditolak.");
   catatGalat(langkah, error);

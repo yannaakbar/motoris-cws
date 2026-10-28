@@ -2,7 +2,8 @@
 -- 0015_periode_target_admin.sql
 -- Menu admin Periode KPI (4.8) & Target KPI (4.9):
 --   - periode baru default nonaktif; aktifkan_periode menukar periode aktif dalam satu transaksi
---   - target EC P1/P2/GDP, Omset, Kopi bilangan bulat (Call boleh 2 desimal, HK sudah integer)
+--   - semua target KPI bilangan bulat (EC P1/P2/GDP, Omset, Call, Kopi; HK sudah integer).
+--     realisasi_kpi tidak diubah (tetap numeric 2 desimal, menunggu keputusan modul rekap).
 --   - v_periode_kpi: periode + jumlah target terisi
 --   - simpan_target_massal: tambah/ubah banyak target sekaligus; ubah wajib alasan (audit_log)
 --   - hapus_target: soft delete dengan alasan
@@ -49,7 +50,7 @@ from public.periode_kpi p;
 alter table public.target_kpi
   add constraint target_kpi_nilai_bulat check (
     ec_p1 = trunc(ec_p1) and ec_p2 = trunc(ec_p2) and ec_gdp = trunc(ec_gdp)
-    and omset = trunc(omset) and kopi = trunc(kopi)
+    and omset = trunc(omset) and call = trunc(call) and kopi = trunc(kopi)
   );
 
 -- ---------- Simpan massal ----------
@@ -80,6 +81,7 @@ declare
   v_omset    numeric;
   v_call     numeric;
   v_kopi     numeric;
+  v_hk_num   numeric;
   v_hk       integer;
   v_alasan   text := trim(coalesce(p_alasan, ''));
   v_ditambah integer := 0;
@@ -123,7 +125,15 @@ begin
     v_omset  := coalesce((v_item ->> 'omset')::numeric, 0);
     v_call   := coalesce((v_item ->> 'call')::numeric, 0);
     v_kopi   := coalesce((v_item ->> 'kopi')::numeric, 0);
-    v_hk     := coalesce((v_item ->> 'hk')::integer, v_periode.hk_target);
+    v_hk_num := coalesce((v_item ->> 'hk')::numeric, v_periode.hk_target);
+
+    if v_ec_p1 <> trunc(v_ec_p1) or v_ec_p2 <> trunc(v_ec_p2) or v_ec_gdp <> trunc(v_ec_gdp)
+       or v_omset <> trunc(v_omset) or v_call <> trunc(v_call) or v_kopi <> trunc(v_kopi)
+       or v_hk_num <> trunc(v_hk_num) then
+      raise exception 'Target KPI karyawan % harus bilangan bulat', coalesce(v_profil.id_karyawan, v_karyawan::text)
+        using errcode = '22P02';
+    end if;
+    v_hk := v_hk_num::integer;
 
     select * into v_lama from public.target_kpi t
     where t.periode_id = p_periode_id and t.karyawan_id = v_karyawan and t.dihapus_pada is null;

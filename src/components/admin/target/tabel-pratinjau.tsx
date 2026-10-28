@@ -2,7 +2,7 @@
 
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatAngka } from "@/lib/format";
+import { formatBulat } from "@/lib/format";
 import { INFO_KPI, KODE_KPI, type BarisPratinjau, type StatusPratinjau } from "@/lib/validasi/target";
 
 const LABEL: Record<StatusPratinjau, string> = {
@@ -69,7 +69,7 @@ export function TabelPratinjau({ baris, denganNomor }: { baris: BarisPratinjau[]
                 </TableCell>
                 {KODE_KPI.map((k) => (
                   <TableCell key={k} className="text-right tabular-nums">
-                    {b.nilai ? formatAngka(b.nilai[k]) : "—"}
+                    {b.nilai ? formatBulat(b.nilai[k]) : "—"}
                   </TableCell>
                 ))}
                 <TableCell className="min-w-32">

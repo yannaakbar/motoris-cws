@@ -39,9 +39,9 @@ function keIsian(t: BarisTarget | undefined): Isian {
   return Object.fromEntries(KODE_KPI.map((k) => [k, String(Number(t[k]))])) as Isian;
 }
 
-// Hanya angka (dan pemisah desimal untuk Call).
-function saringKetik(kode: KodeKpi, teks: string): string {
-  return INFO_KPI[kode].desimal ? teks.replace(/[^\d.,]/g, "").slice(0, 10) : teks.replace(/\D/g, "").slice(0, 7);
+// Semua target bilangan bulat: hanya digit.
+function saringKetik(teks: string): string {
+  return teks.replace(/\D/g, "").slice(0, 7);
 }
 
 type Props = {
@@ -102,7 +102,7 @@ export function TabelTarget({ periode, semuaPeriode, motoris, target }: Props) {
   function ubahSel(id: string, kode: KodeKpi, teks: string) {
     setIsian((s) => {
       const lama = s[id] ?? ISIAN_KOSONG;
-      const baru = { ...lama, [kode]: saringKetik(kode, teks) };
+      const baru = { ...lama, [kode]: saringKetik(teks) };
       // Baris baru: HK otomatis = HK target periode begitu salah satu KPI diisi.
       if (!petaTarget.has(id) && kode !== "hk" && baru[kode] !== "" && lama.hk === "") baru.hk = String(periode.hk_target);
       return { ...s, [id]: baru };
@@ -261,7 +261,8 @@ export function TabelTarget({ periode, semuaPeriode, motoris, target }: Props) {
                           value={b.sekarang[k]}
                           onChange={(e) => ubahSel(b.motoris.id, k, e.target.value)}
                           placeholder={!b.lama && k === "hk" ? String(periode.hk_target) : "0"}
-                          inputMode={INFO_KPI[k].desimal ? "decimal" : "numeric"}
+                          inputMode="numeric"
+                          pattern="[0-9]*"
                           aria-label={`${INFO_KPI[k].label} ${b.motoris.nama}`}
                           aria-invalid={b.galat[k] ? true : undefined}
                           title={b.galat[k]}

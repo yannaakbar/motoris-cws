@@ -26,16 +26,17 @@ export const NAMA_BULAN = [
   "November",
   "Desember",
 ] as const;
-const formatAngkaId = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 });
 
 /** (3, 2026) → "Maret 2026" */
 export function formatPeriode(bulan: number, tahun: number): string {
   return `${NAMA_BULAN[bulan - 1] ?? bulan} ${tahun}`;
 }
 
-/** 40.5 → "40,5"; 1200 → "1.200" */
-export function formatAngka(nilai: number | null | undefined): string {
-  return nilai == null ? "—" : formatAngkaId.format(nilai);
+const formatBulatId = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
+
+/** Target KPI (selalu bilangan bulat): 1200 → "1.200" */
+export function formatBulat(nilai: number | null | undefined): string {
+  return nilai == null ? "—" : formatBulatId.format(nilai);
 }
 
 /** Tanggal hari ini zona Asia/Jakarta, format YYYY-MM-DD. Panggil di server agar seragam. */

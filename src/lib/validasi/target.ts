@@ -3,14 +3,15 @@ import { z } from "zod";
 export const KODE_KPI = ["ec_p1", "ec_p2", "ec_gdp", "omset", "call", "kopi", "hk"] as const;
 export type KodeKpi = (typeof KODE_KPI)[number];
 
-export const INFO_KPI: Record<KodeKpi, { label: string; satuan: string; desimal: boolean }> = {
-  ec_p1: { label: "EC P1", satuan: "per hari", desimal: false },
-  ec_p2: { label: "EC P2", satuan: "per hari", desimal: false },
-  ec_gdp: { label: "EC GDP", satuan: "per hari", desimal: false },
-  omset: { label: "Omset", satuan: "bks per hari", desimal: false },
-  call: { label: "Call", satuan: "per hari", desimal: true },
-  kopi: { label: "Kopi", satuan: "total periode", desimal: false },
-  hk: { label: "HK", satuan: "hari kerja", desimal: false },
+// Semua target KPI bilangan bulat (keputusan 28 Okt 2026).
+export const INFO_KPI: Record<KodeKpi, { label: string; satuan: string }> = {
+  ec_p1: { label: "EC P1", satuan: "per hari" },
+  ec_p2: { label: "EC P2", satuan: "per hari" },
+  ec_gdp: { label: "EC GDP", satuan: "per hari" },
+  omset: { label: "Omset", satuan: "bks per hari" },
+  call: { label: "Call", satuan: "per hari" },
+  kopi: { label: "Kopi", satuan: "total periode" },
+  hk: { label: "HK", satuan: "hari kerja" },
 };
 
 /** KPI yang bila 0 membuat status "target tidak ditemukan". */
@@ -23,8 +24,8 @@ export const BARIS_MAKS = 500;
 export type NilaiTarget = Record<KodeKpi, number>;
 
 /**
- * Teks isian → angka. Koma atau titik sebagai pemisah desimal ("40,5" = 40.5).
- * "" → null; teks bukan angka → NaN.
+ * Teks isian → angka. Desimal ("40,5" / "40.5") tetap dibaca agar ditolak periksaNilai
+ * sebagai "harus bilangan bulat", bukan "bukan angka". "" → null; teks bukan angka → NaN.
  */
 export function teksKeAngka(teks: string | null | undefined): number | null {
   const t = (teks ?? "").trim().replace(",", ".");
@@ -35,12 +36,11 @@ export function teksKeAngka(teks: string | null | undefined): number | null {
 
 /** Pesan galat satu nilai KPI, atau null bila valid. */
 export function periksaNilai(kode: KodeKpi, nilai: number): string | null {
-  const { label, desimal } = INFO_KPI[kode];
+  const { label } = INFO_KPI[kode];
   if (Number.isNaN(nilai)) return `${label} bukan angka`;
   if (nilai < 0) return `${label} tidak boleh negatif`;
   if (kode === "hk" ? nilai > HK_TARGET_MAKS : nilai > NILAI_MAKS) return `${label} terlalu besar`;
-  if (!desimal && !Number.isInteger(nilai)) return `${label} harus bilangan bulat`;
-  if (desimal && Math.abs(nilai * 100 - Math.round(nilai * 100)) > 1e-9) return `${label} maksimal 2 desimal`;
+  if (!Number.isInteger(nilai)) return `${label} harus bilangan bulat`;
   return null;
 }
 

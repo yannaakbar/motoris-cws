@@ -534,17 +534,17 @@ select pg_temp.cek((select count(*) from periode_kpi where status = 'aktif') = 1
 select public.aktifkan_periode('11111111-0000-0000-0000-000000000001');
 select pg_temp.cek((select id from periode_kpi where status = 'aktif') = '11111111-0000-0000-0000-000000000001', 'aktifkan_periode kembali ke Okt');
 
--- Insert baru tanpa alasan; hk kosong → hk_target periode; Call 2 desimal.
+-- Insert baru tanpa alasan; hk kosong → hk_target periode.
 select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
-  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25},
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40,"kopi":30,"hk":25},
     {"karyawan_id":"00000000-0000-0000-0000-0000000000b2","ec_p1":18,"call":35,"kopi":20}]', null)
   = '{"ditambah":2,"diubah":0,"dilewati":0}'::jsonb, 'Simpan massal: 2 target baru tanpa alasan');
-select pg_temp.cek((select (call, hk) = (40.5::numeric, 25) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
-  'Call 40,5 tersimpan');
+select pg_temp.cek((select (call, hk) = (40::numeric, 25) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
+  'Call 40 & HK 25 tersimpan');
 select pg_temp.cek((select (ec_p2, hk) = (0::numeric, 25) from target_kpi where periode_id = '11111111-0000-0000-0000-000000000003' and karyawan_id = '00000000-0000-0000-0000-0000000000b2'),
   'Nilai kosong = 0, HK kosong = HK target periode (25)');
 select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
-  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25}]', null)
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40,"kopi":30,"hk":25}]', null)
   = '{"ditambah":0,"diubah":0,"dilewati":1}'::jsonb, 'Nilai sama → dilewati, tanpa alasan');
 commit;
 
@@ -553,7 +553,7 @@ do $$ begin
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
   perform public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
-    '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":21,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25}]', '  ');
+    '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":21,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40,"kopi":30,"hk":25}]', '  ');
   raise exception 'GAGAL: ubah target tanpa alasan diterima';
 exception when invalid_parameter_value then raise notice 'OK  Ubah target wajib alasan';
 end $$;
@@ -565,7 +565,21 @@ do $$ begin
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
   perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":20.5}]', null);
   raise exception 'GAGAL: EC P1 desimal diterima';
-exception when check_violation then raise notice 'OK  EC P1 desimal ditolak';
+exception when invalid_text_representation then raise notice 'OK  EC P1 desimal ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":40.5}]', null);
+  raise exception 'GAGAL: Call desimal diterima';
+exception when invalid_text_representation then raise notice 'OK  Call desimal ditolak (simpan massal)';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  update public.target_kpi set call = 40.5 where karyawan_id = '00000000-0000-0000-0000-0000000000b1';
+  raise exception 'GAGAL: Call desimal diterima lewat update langsung';
+exception when check_violation then raise notice 'OK  Call desimal ditolak constraint (update langsung)';
 end $$;
 do $$ begin
   set local role authenticated;
@@ -610,7 +624,7 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 -- Ubah dengan alasan → audit; insert ikut di simpan yang sama.
 select pg_temp.cek(public.simpan_target_massal('11111111-0000-0000-0000-000000000003',
-  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":21,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40.5,"kopi":30,"hk":25}]',
+  '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","ec_p1":21,"ec_p2":10,"ec_gdp":5,"omset":60,"call":40,"kopi":30,"hk":25}]',
   'Revisi target Maret uji') = '{"ditambah":0,"diubah":1,"dilewati":0}'::jsonb, 'Ubah dengan alasan diterima');
 select pg_temp.cek((select count(*) from audit_log where tabel = 'target_kpi' and aksi = 'UPDATE' and alasan = 'Revisi target Maret uji'
                     and oleh = '00000000-0000-0000-0000-0000000000a1') = 1, 'Ubah target tercatat di audit dengan alasan & pelaku');
