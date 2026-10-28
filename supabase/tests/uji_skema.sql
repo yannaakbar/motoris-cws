@@ -326,4 +326,106 @@ set local role anon;
 select pg_temp.cek((select count(*) from public.login_kunci) = 0, 'login_kunci tertutup untuk anon');
 commit;
 
+-- 12. Alur tambah karyawan (modul 4.5)
+-- Supabase Auth admin.createUser: INSERT user dulu (app_metadata hanya provider),
+-- lalu UPDATE app_metadata berisi role. Trigger AFTER INSERT tidak membuat profil,
+-- jadi Server Action wajib membuat profil sendiri (upsert dengan sesi admin).
+insert into auth.users (id, email, raw_app_meta_data)
+values ('00000000-0000-0000-0000-0000000000d1', 'dodi@cws.test', '{"provider":"email","providers":["email"]}');
+update auth.users
+  set raw_app_meta_data = raw_app_meta_data || '{"role":"motoris","nama":"Dodi","id_karyawan":"KRY004"}'
+  where id = '00000000-0000-0000-0000-0000000000d1';
+select pg_temp.cek(not exists (select 1 from public.profiles where id = '00000000-0000-0000-0000-0000000000d1'),
+  'createUser 2 tahap: trigger tidak membuat profil (perilaku yang ditangani action)');
+
+-- Motoris tidak boleh membuat profil
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  insert into public.profiles (id, nama, email, role, id_karyawan)
+  values ('00000000-0000-0000-0000-0000000000d1', 'Dodi', 'dodi@cws.test', 'motoris', 'KRY004');
+  raise exception 'GAGAL: motoris bisa membuat profil';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa membuat profil';
+end $$;
+
+-- Admin membuat profil lengkap dengan upsert (seperti tambahKaryawan)
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into public.profiles (id, id_karyawan, nama, email, role, dso, jabatan, no_hp, tanggal_masuk, bank, no_rek, status, wajib_ganti_password)
+values ('00000000-0000-0000-0000-0000000000d1', 'KRY004', 'Dodi', 'dodi@cws.test', 'motoris', 'Kuningan', 'Motorist Office',
+        '081200000004', '2026-10-01', 'BRI', '1234567890', 'aktif', true)
+on conflict (id) do update set
+  id_karyawan = excluded.id_karyawan, nama = excluded.nama, email = excluded.email, role = excluded.role,
+  dso = excluded.dso, jabatan = excluded.jabatan, no_hp = excluded.no_hp, tanggal_masuk = excluded.tanggal_masuk,
+  bank = excluded.bank, no_rek = excluded.no_rek, status = excluded.status, wajib_ganti_password = excluded.wajib_ganti_password;
+select pg_temp.cek((select bank = 'BRI' and wajib_ganti_password and role = 'motoris' from public.profiles where id = '00000000-0000-0000-0000-0000000000d1'),
+  'Admin membuat profil lengkap lewat upsert');
+select pg_temp.cek((select count(*) from public.audit_log where tabel = 'profiles' and aksi = 'INSERT'
+                    and record_id = '00000000-0000-0000-0000-0000000000d1'
+                    and oleh = '00000000-0000-0000-0000-0000000000a1') = 1,
+  'Pembuatan profil tercatat di audit atas nama admin');
+commit;
+
+-- Upsert ulang (mis. bila trigger ikut membuat profil) tetap aman dan tidak dobel
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into public.profiles (id, id_karyawan, nama, email, role)
+values ('00000000-0000-0000-0000-0000000000d1', 'KRY004', 'Dodi S', 'dodi@cws.test', 'motoris')
+on conflict (id) do update set nama = excluded.nama;
+select pg_temp.cek((select count(*) from public.profiles where id_karyawan = 'KRY004') = 1
+               and (select nama from public.profiles where id_karyawan = 'KRY004') = 'Dodi S', 'Upsert ulang tidak membuat profil dobel');
+commit;
+
+-- ID karyawan dan email dobel ditolak (dipetakan action ke pesan ramah)
+do $$ begin
+  insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000d2', 'lain@cws.test');
+  insert into public.profiles (id, id_karyawan, nama, email, role)
+  values ('00000000-0000-0000-0000-0000000000d2', 'KRY004', 'Lain', 'lain@cws.test', 'motoris');
+  raise exception 'GAGAL: id_karyawan dobel diterima';
+exception when unique_violation then raise notice 'OK  ID karyawan dobel ditolak (23505)';
+end $$;
+do $$ begin
+  insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000d3', 'Dodi@CWS.test');
+  insert into public.profiles (id, id_karyawan, nama, email, role)
+  values ('00000000-0000-0000-0000-0000000000d3', 'KRY005', 'Dodi Kembar', 'Dodi@CWS.test', 'motoris');
+  raise exception 'GAGAL: email dobel beda huruf diterima';
+exception when unique_violation then raise notice 'OK  Email dobel (beda huruf) ditolak saat tambah';
+end $$;
+
+-- Motoris baru langsung bisa login dan wajib ganti password
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d1","session_id":"dddddddd-0000-0000-0000-000000000001","email":"dodi@cws.test"}', true);
+select public.daftarkan_sesi('HP Dodi', null);
+select pg_temp.cek((select valid and role = 'motoris' and wajib_ganti_password from public.cek_sesi()), 'Karyawan baru: login valid & wajib ganti password');
+commit;
+
+-- Nonaktifkan oleh admin → sesi berikutnya ditolak
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+update public.profiles set status = 'nonaktif' where id = '00000000-0000-0000-0000-0000000000d1';
+delete from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000d1';
+select pg_temp.cek(not exists (select 1 from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000d1'), 'Admin bisa menghapus sesi karyawan');
+commit;
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000000d1","session_id":"dddddddd-0000-0000-0000-000000000001","email":"dodi@cws.test"}', true);
+select pg_temp.cek((select not valid and alasan = 'nonaktif' from public.cek_sesi()), 'Karyawan dinonaktifkan: sesi ditolak');
+commit;
+
+-- Motoris tidak bisa menghapus sesi orang lain
+insert into public.sesi_aktif (user_id, session_id, kedaluwarsa_pada)
+values ('00000000-0000-0000-0000-0000000000b2', 'bbbbbbbb-0000-0000-0000-000000000009', now() + interval '1 hour')
+on conflict (user_id) do nothing;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+delete from public.sesi_aktif;
+commit;
+select pg_temp.cek(exists (select 1 from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000b2'),
+  'Motoris tidak bisa menghapus sesi orang lain');
+
 \echo SEMUA UJI LULUS
