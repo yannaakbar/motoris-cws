@@ -600,14 +600,18 @@ do $$ begin
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
   perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000d1","call":40}]', null);
   raise exception 'GAGAL: target untuk karyawan nonaktif diterima';
-exception when raise_exception then raise notice 'OK  Target untuk karyawan nonaktif ditolak';
+exception when raise_exception then
+  if sqlerrm not like '%bukan motoris aktif%' then raise; end if;
+  raise notice 'OK  Target untuk karyawan nonaktif ditolak';
 end $$;
 do $$ begin
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
   perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000a1","call":40}]', null);
   raise exception 'GAGAL: target untuk admin diterima';
-exception when raise_exception then raise notice 'OK  Target untuk admin ditolak';
+exception when raise_exception then
+  if sqlerrm not like '%bukan motoris aktif%' then raise; end if;
+  raise notice 'OK  Target untuk admin ditolak';
 end $$;
 do $$ begin
   set local role authenticated;
@@ -643,7 +647,9 @@ do $$ begin
   perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
   perform public.simpan_target_massal('11111111-0000-0000-0000-000000000004', '[{"karyawan_id":"00000000-0000-0000-0000-0000000000b1","call":40}]', null);
   raise exception 'GAGAL: simpan target di periode ditutup diterima';
-exception when raise_exception then raise notice 'OK  Simpan target di periode ditutup ditolak';
+exception when raise_exception then
+  if sqlerrm not like '%sudah ditutup%' then raise; end if;
+  raise notice 'OK  Simpan target di periode ditutup ditolak';
 end $$;
 
 -- Hapus target: wajib alasan, soft delete, audit.
