@@ -39,6 +39,19 @@ export function formatBulat(nilai: number | null | undefined): string {
   return nilai == null ? "—" : formatBulatId.format(nilai);
 }
 
+const formatJamJakarta = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jakarta" });
+
+/** Jam WIB "hh:mm" (mis. indikator "Diperbarui 14:05"). */
+export function formatJam(waktu: Date = new Date()): string {
+  return formatJamJakarta.format(waktu).replace(".", ":");
+}
+
+/** "2026-11-07" → true bila Sabtu/Minggu. */
+export function hariLibur(tanggal: string): boolean {
+  const hari = new Date(`${tanggal}T00:00:00Z`).getUTCDay();
+  return hari === 0 || hari === 6;
+}
+
 /** Tanggal hari ini zona Asia/Jakarta, format YYYY-MM-DD. Panggil di server agar seragam. */
 export function hariIniJakarta(): string {
   return formatTglJakarta.format(new Date());

@@ -1347,4 +1347,119 @@ update periode_kpi set tgl_selesai = '2026-11-06' where id = '11111111-0000-0000
 select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos', 'Periode dikembalikan → HK 3, LOLOS');
 commit;
 
+-- 17. Achievement & tren dashboard (0018)
+-- Lanjut dari data bagian 16: Eka (e1) 2–4 Nov → total Call 121, EC P1 60, EC P2 30, GDP 15, Omset 180, Kopi 11, HK 3.
+-- Format: target/realisasi/persen/kekurangan/kebutuhan_per_hari/sisa_hk/badge (null ditulis "null").
+create or replace function pg_temp.ach(p_karyawan uuid, p_kpi text) returns text language sql as $$
+  select format('%s/%s/%s/%s/%s/%s/%s', target, realisasi, coalesce(persen::text, 'null'), kekurangan,
+                coalesce(kebutuhan_per_hari::text, 'null'), sisa_hk, badge)
+  from public.achievement_periode('11111111-0000-0000-0000-000000000005', p_karyawan)
+  where kpi::text = p_kpi;
+$$;
+create or replace function pg_temp.ach_semua(p_karyawan uuid) returns text language sql as $$
+  select string_agg(kpi::text || '=' || pg_temp.ach(p_karyawan, kpi::text), ' ' order by urutan)
+  from public.achievement_periode('11111111-0000-0000-0000-000000000005', p_karyawan);
+$$;
+create or replace function pg_temp.ach_keseluruhan(p_karyawan uuid) returns text language sql as $$
+  select distinct badge_keseluruhan
+  from public.achievement_periode('11111111-0000-0000-0000-000000000005', p_karyawan);
+$$;
+
+select pg_temp.cek((select (total_call, total_ec_p1, total_ec_p2, total_ec_gdp, total_omset) = (121, 60, 30, 15, 180)
+                    from realisasi_kpi
+                    where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1'),
+  'Total sebenarnya tersimpan: Call 121, EC P1 60, EC P2 30, GDP 15, Omset 180');
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+-- Target HK 5, HK aktual 3 → sisa HK 2.
+update target_kpi set hk = 5 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek(pg_temp.ach_semua('00000000-0000-0000-0000-0000000000e1') =
+    'ec_p1=20/20/100/0/20/2/tercapai ec_p2=10/10/100/0/10/2/tercapai ec_gdp=5/5/100/0/5/2/tercapai '
+    'omset=60/60/100/0/60/2/tercapai call=40/40/100/0/40/2/tercapai kopi=10/11/110/0/null/2/over hk=5/3/60/2/null/2/jauh',
+  'Contoh: sisa HK 2; Call ceil((200−121)/2) = 40 tercapai; EC P1 (100−60)/2 = 20; Omset (300−180)/2 = 60; Kopi over; HK 60% jauh kurang 2');
+select pg_temp.cek(pg_temp.ach_keseluruhan('00000000-0000-0000-0000-0000000000e1') = 'jauh', 'Badge keseluruhan = terburuk (jauh)');
+
+-- Override Call 39 × 3 HK → total 117; 39 vs 40 bukan tercapai.
+select public.override_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1',
+  '{"ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":39,"kopi":11,"hk_aktual":3}', 'Uji achievement');
+select pg_temp.cek((select total_call from realisasi_kpi
+                    where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1') = 117,
+  'Override: total = nilai × HK aktual (39 × 3 = 117)');
+select pg_temp.cek(pg_temp.ach('00000000-0000-0000-0000-0000000000e1', 'call') = '40/39/97/1/42/2/hampir',
+  'Realisasi 39 vs target 40 → hampir (persen 97 dibulatkan ke bawah), kebutuhan ceil((200−117)/2) = 42');
+
+-- Sisa HK 0 & belum tercapai → waktu_habis; yang tercapai tetap tercapai.
+update target_kpi set hk = 3 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek(pg_temp.ach('00000000-0000-0000-0000-0000000000e1', 'call') = '40/39/97/1/0/0/waktu_habis'
+               and pg_temp.ach('00000000-0000-0000-0000-0000000000e1', 'ec_p1') = '20/20/100/0/0/0/tercapai'
+               and pg_temp.ach('00000000-0000-0000-0000-0000000000e1', 'hk') = '3/3/100/0/null/0/tercapai'
+               and pg_temp.ach_keseluruhan('00000000-0000-0000-0000-0000000000e1') = 'waktu_habis',
+  'Sisa HK 0: Call 39/40 → waktu_habis (kebutuhan 0); EC P1 & HK tetap tercapai');
+select public.batalkan_override('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', 'Selesai uji achievement');
+select pg_temp.cek(pg_temp.ach('00000000-0000-0000-0000-0000000000e1', 'call') = '40/40/100/0/0/0/tercapai'
+               and (select total_call from realisasi_kpi
+                    where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1') = 121,
+  'Batalkan override → total kembali dari rekap (121)');
+
+-- Target 0 → tanpa_target, persen null.
+update target_kpi set ec_gdp = 0 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek(pg_temp.ach('00000000-0000-0000-0000-0000000000e1', 'ec_gdp') = '0/5/null/0/0/0/tanpa_target',
+  'Target EC GDP 0 → tanpa_target, persen null');
+update target_kpi set ec_gdp = 5 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+
+-- Motoris punya target tapi belum rekap → tetap muncul, realisasi 0; paling tertinggal di urutan pertama.
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk)
+values ('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000b1', 20, 10, 5, 60, 40, 10, 5);
+select pg_temp.cek(pg_temp.ach('00000000-0000-0000-0000-0000000000b1', 'call') = '40/0/0/40/40/5/jauh'
+               and (select bool_and(not ada_rekap and ada_target)
+                    from public.achievement_periode('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000b1')),
+  'Budi: target ada, belum rekap → realisasi 0, kebutuhan Call 200/5 = 40, ada_rekap false');
+select pg_temp.cek((select count(*) from public.achievement_periode('11111111-0000-0000-0000-000000000005')) = 21
+               and (select karyawan_id from public.achievement_periode('11111111-0000-0000-0000-000000000005') limit 1)
+                   = '00000000-0000-0000-0000-0000000000b1'
+               and (select karyawan_id from public.achievement_periode('11111111-0000-0000-0000-000000000005') offset 20 limit 1)
+                   = '00000000-0000-0000-0000-0000000000b2'
+               and pg_temp.ach_keseluruhan('00000000-0000-0000-0000-0000000000b2') = 'tanpa_target',
+  'Admin: 3 motoris × 7 KPI; urut paling tertinggal (Budi) → tanpa target (Cici) terakhir');
+
+-- Tren harian: 2–6 Nov (hari ini 6 Nov), jumlah semua motoris; hari tanpa rekap = 0.
+select pg_temp.cek((select count(*) from public.tren_harian_periode('11111111-0000-0000-0000-000000000005')) = 5
+               and (select (call, ec_p1, omset) = (82, 21, 55) from public.tren_harian_periode('11111111-0000-0000-0000-000000000005')
+                    where tanggal = '2026-11-02')
+               and (select call from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-03') = 79
+               and (select call from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-06') = 0,
+  'Tren: 5 hari kerja; 2 Nov Call 42 + 40 = 82, EC P1 21, Omset 55; 3 Nov Call 79; 6 Nov (rekap dihapus) 0');
+commit;
+
+-- Baris realisasi belum ada sama sekali → tetap muncul dari target.
+delete from realisasi_kpi where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000b1';
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek(pg_temp.ach('00000000-0000-0000-0000-0000000000b1', 'hk') = '5/0/0/5/null/5/jauh',
+  'Tanpa baris realisasi: Budi tetap muncul (HK 0/5, kurang 5)');
+commit;
+
+-- Motoris: hanya achievement dirinya; tren ditolak.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.harus_gagal($$select * from public.achievement_periode('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000b1')$$,
+  'Akses ditolak', 'Motoris tidak bisa melihat achievement orang lain');
+select pg_temp.cek((select count(*) = 7 and bool_and(karyawan_id = '00000000-0000-0000-0000-0000000000e1')
+                    from public.achievement_periode('11111111-0000-0000-0000-000000000005')),
+  'Motoris tanpa parameter karyawan → hanya 7 baris miliknya');
+select pg_temp.harus_gagal($$select * from public.tren_harian_periode('11111111-0000-0000-0000-000000000005')$$,
+  'Akses ditolak', 'Motoris tidak bisa melihat tren semua motoris');
+commit;
+
+-- Kembalikan data seperti akhir bagian 16.
+update target_kpi set dihapus_pada = now()
+where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos'
+               and not exists (select 1 from realisasi_kpi where karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
+  'Data kembali: Eka LOLOS, target & realisasi Budi tidak aktif');
+
 \echo SEMUA UJI LULUS

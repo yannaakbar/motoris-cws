@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { CalendarRange, TriangleAlert } from "lucide-react";
 import { GridTargetKpi } from "@/components/motoris/kartu-target-kpi";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -91,8 +92,11 @@ export default async function HalamanKpi() {
       <Card className="border-dashed">
         <CardContent className="py-4 text-center text-sm text-muted-foreground">
           {realisasi
-            ? `Realisasi = rata-rata per hari dari ${realisasi.hk_aktual} HK aktual (Kopi = total). Achievement dan sisa HK menyusul.`
-            : "Realisasi tampil setelah rekap pertama periode ini."}
+            ? `Realisasi = rata-rata per hari dari ${realisasi.hk_aktual} HK aktual (Kopi = total). `
+            : "Realisasi tampil setelah rekap pertama periode ini. "}
+          <Link href="/motoris" className="text-foreground underline underline-offset-2">
+            Lihat achievement & sisa HK
+          </Link>
         </CardContent>
       </Card>
     </div>
