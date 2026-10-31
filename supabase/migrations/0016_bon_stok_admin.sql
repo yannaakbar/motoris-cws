@@ -6,6 +6,7 @@
 --   - kunci_stok: advisory lock per karyawan × produk × tanggal (dipakai juga simpan rekap 4.4)
 --   - generate_bon_awal: bon awal massal; yang sudah ada dilewati, bukan ditimpa
 --   - simpan_bon_karyawan: ubah bon awal satu karyawan + penambahan sebagai baris baru
+--     (penambahan boleh untuk produk aktif di luar bon awal, keputusan No. 20)
 --   - hapus_penambahan: hapus permanen satu baris penambahan (tercatat di audit_log)
 --   - simpan_sisa_pembawaan: per tanggal × produk
 --   - audit: stok_mutasi & bon_stok_harian dicatat bila diubah admin
@@ -100,20 +101,26 @@ stable
 set search_path = ''
 as $$
 declare
-  v    record;
+  v      record;
   v_nama text;
+  v_ada_bon boolean;
 begin
   select * into v from public.v_stok_harian
   where karyawan_id = p_karyawan_id and produk_id = p_produk_id and tanggal = p_tanggal;
   if found and v.sisa < 0 then
     select nama into v_nama from public.produk where id = p_produk_id;
+    v_ada_bon := exists (
+      select 1 from public.stok_mutasi
+      where karyawan_id = p_karyawan_id and produk_id = p_produk_id and tanggal = p_tanggal and jenis = 'bon_awal'
+    );
     raise exception '%', format(
-      '%s: sisa menjadi %s (bon awal %s + penambahan %s − terjual %s − N+ %s%s). Bon awal minimal %s.',
+      '%s: sisa menjadi %s (bon awal %s + penambahan %s − terjual %s − N+ %s%s). %s %s.',
       v_nama, v.sisa, v.bon_awal, v.penambahan, v.terjual, v.nplus,
       case when v.koreksi > 0 then format(' + koreksi %s', v.koreksi)
            when v.koreksi < 0 then format(' − koreksi %s', -v.koreksi)
            else '' end,
-      v.bon_awal - v.sisa
+      case when v_ada_bon then 'Bon awal minimal' else 'Stok kurang' end,
+      case when v_ada_bon then v.bon_awal - v.sisa else -v.sisa end
     ) using errcode = 'P0001';
   end if;
 end;
@@ -222,7 +229,9 @@ grant execute on function public.generate_bon_awal(date, jsonb, uuid[]) to authe
 -- p_items: [{produk_id, bon_awal?, penambahan?}]
 --   bon_awal   : nilai baru (null/tidak dikirim = tidak diubah)
 --   penambahan : jumlah tambahan baru (> 0 → baris stok_mutasi 'penambahan' baru; 0/null = tidak ada)
--- Hanya produk yang sudah ada bon awalnya hari itu. Satu galat = tidak ada yang tersimpan.
+-- Penambahan boleh untuk produk aktif mana pun (keputusan No. 20): produk tanpa bon awal = bon awal 0
+-- + penambahan (baris bon_awal TIDAK dibuat, agar tetap terbaca "di luar bon awal").
+-- Bon awal hanya bisa diubah bila barisnya sudah ada (dibuat lewat generate). Satu galat = tidak ada yang tersimpan.
 create or replace function public.simpan_bon_karyawan(p_tanggal date, p_karyawan_id uuid, p_items jsonb)
 returns jsonb
 language plpgsql
@@ -231,6 +240,7 @@ as $$
 declare
   v_item     record;
   v_nama     text;
+  v_aktif    boolean;
   v_bon      public.stok_mutasi;
   v_bon_baru integer;
   v_tambah   integer;
@@ -261,12 +271,15 @@ begin
     from jsonb_array_elements(p_items) e
     order by 1
   loop
-    select nama into v_nama from public.produk where id = v_item.produk_id;
+    select nama, is_active into v_nama, v_aktif from public.produk where id = v_item.produk_id;
     if not found then
       raise exception 'Produk tidak ditemukan' using errcode = 'P0002';
     end if;
     v_bon_baru := public.qty_bon_valid(v_item.bon_awal, v_nama);
     v_tambah   := coalesce(public.qty_bon_valid(v_item.penambahan, v_nama), 0);
+    if v_tambah > 0 and not v_aktif then
+      raise exception 'Produk % nonaktif; tidak bisa ditambah', v_nama using errcode = 'P0001';
+    end if;
 
     perform public.kunci_stok(p_karyawan_id, v_item.produk_id, p_tanggal);
     select * into v_bon from public.stok_mutasi
@@ -274,8 +287,12 @@ begin
       and tanggal = p_tanggal and jenis = 'bon_awal'
     for update;
     if not found then
-      raise exception '%: belum ada bon awal pada tanggal ini. Buat lewat Generate bon awal.', v_nama
-        using errcode = 'P0001';
+      -- Di luar bon awal: bon awal dianggap 0; mengisi bon awal > 0 harus lewat generate.
+      if coalesce(v_bon_baru, 0) > 0 then
+        raise exception '%: belum ada bon awal pada tanggal ini. Buat lewat Generate bon awal, atau isi sebagai penambahan.', v_nama
+          using errcode = 'P0001';
+      end if;
+      v_bon_baru := null;
     end if;
 
     if v_bon_baru is not null and v_bon_baru <> v_bon.qty then

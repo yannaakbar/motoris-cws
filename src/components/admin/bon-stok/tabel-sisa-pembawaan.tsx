@@ -15,6 +15,7 @@ import {
   periksaQty,
   saringQty,
   teksKeQty,
+  type BarisBonAwal,
   type BarisBonHarian,
   type BarisProdukBon,
   type BarisStok,
@@ -25,10 +26,11 @@ type Props = {
   libur: boolean;
   produk: BarisProdukBon[];
   stok: BarisStok[];
+  bonAwal: BarisBonAwal[];
   bonHarian: BarisBonHarian[];
 };
 
-export function TabelSisaPembawaan({ tanggal, libur, produk, stok, bonHarian }: Props) {
+export function TabelSisaPembawaan({ tanggal, libur, produk, stok, bonAwal, bonHarian }: Props) {
   const petaBon = new Map(bonHarian.map((b) => [b.produk_id, b]));
   const daftar = produk.filter((p) => petaBon.has(p.id));
   const [isian, setIsian] = useState<Record<string, string>>(() =>
@@ -48,7 +50,7 @@ export function TabelSisaPembawaan({ tanggal, libur, produk, stok, bonHarian }: 
       teks,
       nilai: nilai ?? 0,
       galat,
-      penerima: stokProduk.length,
+      penerima: bonAwal.filter((x) => x.produk_id === p.id).length,
       totalBonAwal: stokProduk.reduce((n, s) => n + s.bon_awal, 0),
       berubah: (nilai ?? 0) !== bon.sisa_pembawaan,
     };

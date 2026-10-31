@@ -17,6 +17,7 @@ import {
   hariLibur,
   tanggalValid,
   urutkanProduk,
+  type BarisBonAwal,
   type BarisBonHarian,
   type BarisPenambahan,
   type BarisProdukBon,
@@ -54,7 +55,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
   const karyawanDipilih = typeof param.karyawan === "string" && UUID.test(param.karyawan) ? param.karyawan : null;
 
   const supabase = await createClient();
-  const [produk, motoris, stok, penambahan, bonHarian] = await Promise.all([
+  const [produk, motoris, stok, penambahan, bonHarian, bonAwal] = await Promise.all([
     supabase.from("produk").select(`${KOLOM_PRODUK_BON}, is_active`).returns<(BarisProdukBon & { is_active: boolean })[]>(),
     supabase
       .from("profiles")
@@ -71,6 +72,12 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
       .order("dibuat_pada")
       .returns<BarisPenambahanDb[]>(),
     supabase.from("bon_stok_harian").select("produk_id, qty_per_motoris, sisa_pembawaan").eq("tanggal", tanggal).returns<BarisBonHarian[]>(),
+    supabase
+      .from("stok_mutasi")
+      .select("karyawan_id, produk_id")
+      .eq("tanggal", tanggal)
+      .eq("jenis", "bon_awal")
+      .returns<BarisBonAwal[]>(),
   ]);
 
   const judul = (
@@ -82,7 +89,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
     </div>
   );
 
-  if (produk.error || motoris.error || stok.error || penambahan.error || bonHarian.error) {
+  if (produk.error || motoris.error || stok.error || penambahan.error || bonHarian.error || bonAwal.error) {
     return (
       <div className="space-y-4">
         {judul}
@@ -96,15 +103,18 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
   const semuaProduk = urutkanProduk(produk.data);
   const produkAktif = semuaProduk.filter((p) => p.is_active);
   const motorisAktif = motoris.data.filter((m) => m.status === "aktif");
-  const punyaBon = new Set(stok.data.map((s) => s.karyawan_id));
-  // Daftar per karyawan: motoris aktif + motoris nonaktif yang punya bon tanggal ini.
-  const motorisTabel = motoris.data.filter((m) => m.status === "aktif" || punyaBon.has(m.id));
+  // "Punya bon awal" = ada baris bon_awal (hasil generate); penambahan di luar bon awal tidak dihitung.
+  const punyaBon = new Set(bonAwal.data.map((b) => b.karyawan_id));
+  const punyaStok = new Set(stok.data.map((s) => s.karyawan_id));
+  // Daftar per karyawan: motoris aktif + motoris nonaktif yang punya stok tanggal ini.
+  const motorisTabel = motoris.data.filter((m) => m.status === "aktif" || punyaStok.has(m.id));
   const dataPenambahan: BarisPenambahan[] = penambahan.data.map(({ pembuat, ...p }) => ({ ...p, oleh: pembuat?.nama ?? null }));
   const libur = hariLibur(tanggal);
 
   const versi = sidik(
     [
       ...stok.data.map((s) => `${s.karyawan_id}${s.produk_id}${s.bon_awal}:${s.penambahan}:${s.sisa}`),
+      ...bonAwal.data.map((b) => `${b.karyawan_id}${b.produk_id}`),
       ...dataPenambahan.map((p) => p.id),
       ...bonHarian.data.map((b) => `${b.produk_id}${b.qty_per_motoris}:${b.sisa_pembawaan}`),
     ].join("|"),
@@ -159,7 +169,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
           libur={libur}
           produk={produkAktif}
           motoris={motorisAktif}
-          stok={stok.data}
+          bonAwal={bonAwal.data}
         />
       )}
       {tab === "karyawan" && (
@@ -171,6 +181,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
           motoris={motorisTabel}
           produk={semuaProduk}
           stok={stok.data}
+          bonAwal={bonAwal.data}
           penambahan={dataPenambahan}
         />
       )}
@@ -181,6 +192,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
           libur={libur}
           produk={semuaProduk}
           stok={stok.data}
+          bonAwal={bonAwal.data}
           bonHarian={bonHarian.data}
         />
       )}

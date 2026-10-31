@@ -40,6 +40,9 @@ export type BarisPenambahan = {
   oleh: string | null;
 };
 
+/** Pasangan karyawan-produk yang punya baris bon awal (hasil generate) pada tanggal itu. */
+export type BarisBonAwal = { karyawan_id: string; produk_id: string };
+
 export type BarisBonHarian = { produk_id: string; qty_per_motoris: number; sisa_pembawaan: number };
 
 export const LABEL_KATEGORI: Record<KategoriProduk, string> = { rokok: "Rokok", gonusa: "Gonusa" };

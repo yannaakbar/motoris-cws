@@ -26,8 +26,8 @@ import {
   saringQty,
   teksKeQty,
   type BarisMotorisBon,
+  type BarisBonAwal,
   type BarisProdukBon,
-  type BarisStok,
   type KategoriProduk,
 } from "@/lib/validasi/bon-stok";
 
@@ -36,7 +36,7 @@ type Props = {
   libur: boolean;
   produk: BarisProdukBon[];
   motoris: BarisMotorisBon[];
-  stok: BarisStok[];
+  bonAwal: BarisBonAwal[];
 };
 
 type IsianProduk = { pilih: boolean; qty: string };
@@ -45,7 +45,7 @@ function qtyAwal(p: BarisProdukBon): string {
   return p.is_flat && p.flat_per_motoris != null ? String(p.flat_per_motoris) : "";
 }
 
-export function FormGenerateBon({ tanggal, libur, produk, motoris, stok }: Props) {
+export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Props) {
   const [isian, setIsian] = useState<Record<string, IsianProduk>>(() =>
     Object.fromEntries(produk.map((p) => [p.id, { pilih: false, qty: qtyAwal(p) }])),
   );
@@ -53,8 +53,9 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, stok }: Props
   const [konfirmasi, setKonfirmasi] = useState(false);
   const [sedangProses, mulai] = useTransition();
 
-  // Pasangan karyawan-produk yang sudah punya bon tanggal ini → akan dilewati.
-  const sudahAda = useMemo(() => new Set(stok.map((s) => `${s.karyawan_id}:${s.produk_id}`)), [stok]);
+  // Pasangan karyawan-produk yang sudah punya bon awal tanggal ini → akan dilewati.
+  // Penambahan di luar bon awal tidak menghalangi generate.
+  const sudahAda = useMemo(() => new Set(bonAwal.map((b) => `${b.karyawan_id}:${b.produk_id}`)), [bonAwal]);
 
   const jumlahPenerima = penerima.size;
   const baris = produk.map((p) => {
