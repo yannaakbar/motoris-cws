@@ -723,4 +723,293 @@ select pg_temp.cek(not exists (select 1 from target_kpi where call = 99), 'Motor
 select pg_temp.cek((select count(*) from v_periode_kpi) >= 2, 'Motoris boleh membaca periode');
 commit;
 
+-- 15. Bon stok admin (0016)
+-- Data: Budi (b1) & Cici (b2) motoris aktif, Dodi (d1) nonaktif, KOP nonaktif (bagian 10).
+-- Senin 2 Nov 2026 = hari kerja; Sabtu 31 Okt 2026 ditolak.
+-- Galat bisnis memakai P0001 (raise_exception), sama dengan raise 'GAGAL' → pesan GAGAL dilempar ulang.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek(public.generate_bon_awal('2026-11-02',
+  jsonb_build_array(
+    jsonb_build_object('produk_id', (select id from produk where kode = 'DSP'), 'qty', 10),
+    jsonb_build_object('produk_id', (select id from produk where kode = 'RTD'), 'qty', 6)),
+  array['00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000b2']::uuid[])
+  = '{"dibuat":4,"dilewati":0}'::jsonb, 'Generate: 2 motoris × (DSP rokok + RTD Gonusa) = 4 bon awal');
+select pg_temp.cek((select count(*) from stok_mutasi m join produk p on p.id = m.produk_id
+                    where m.tanggal = '2026-11-02' and m.jenis = 'bon_awal' and p.kategori = 'gonusa') = 2, 'Gonusa ikut di-bon');
+-- Ulang dengan qty lain + DCK baru: yang sudah ada dilewati, tidak ditimpa.
+select pg_temp.cek(public.generate_bon_awal('2026-11-02',
+  jsonb_build_array(
+    jsonb_build_object('produk_id', (select id from produk where kode = 'DSP'), 'qty', 99),
+    jsonb_build_object('produk_id', (select id from produk where kode = 'DCK'), 'qty', 15)),
+  array['00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000b2']::uuid[])
+  = '{"dibuat":2,"dilewati":2}'::jsonb, 'Generate ulang: DSP dilewati (2), DCK dibuat (2)');
+select pg_temp.cek((select bon_awal from v_stok_harian v join produk p on p.id = v.produk_id
+                    where v.tanggal = '2026-11-02' and p.kode = 'DSP' and v.karyawan_id = '00000000-0000-0000-0000-0000000000b1') = 10,
+  'Bon awal DSP Budi tetap 10 (tidak ditimpa 99)');
+select pg_temp.cek((select qty_per_motoris from bon_stok_harian b join produk p on p.id = b.produk_id
+                    where b.tanggal = '2026-11-02' and p.kode = 'DSP') = 10, 'qty_per_motoris DSP tetap 10 (semua dilewati)');
+select pg_temp.cek(not exists (select 1 from audit_log where tabel = 'stok_mutasi'), 'Insert stok_mutasi (generate) tidak diaudit');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'bon_stok_harian' and aksi = 'INSERT') = 3, 'bon_stok_harian diaudit (DSP, RTD, DCK)');
+commit;
+
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.generate_bon_awal('2026-10-31',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 10)),
+    array['00000000-0000-0000-0000-0000000000b1']::uuid[]);
+  raise exception 'GAGAL: generate hari Sabtu diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Generate hari Sabtu ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.generate_bon_awal('2026-11-03',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 10)),
+    array['00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000d1']::uuid[]);
+  raise exception 'GAGAL: generate ke motoris nonaktif diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Generate ke motoris nonaktif ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.generate_bon_awal('2026-11-03',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 10)),
+    array['00000000-0000-0000-0000-0000000000a1']::uuid[]);
+  raise exception 'GAGAL: generate ke admin diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Generate ke admin ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.generate_bon_awal('2026-11-03',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'KOP'), 'qty', 5)),
+    array['00000000-0000-0000-0000-0000000000b1']::uuid[]);
+  raise exception 'GAGAL: generate produk nonaktif diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Generate produk nonaktif ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.generate_bon_awal('2026-11-03',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', -1)),
+    array['00000000-0000-0000-0000-0000000000b1']::uuid[]);
+  raise exception 'GAGAL: qty negatif diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Generate qty negatif ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.generate_bon_awal('2026-11-03',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 2.5)),
+    array['00000000-0000-0000-0000-0000000000b1']::uuid[]);
+  raise exception 'GAGAL: qty desimal diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Generate qty desimal ditolak';
+end $$;
+select pg_temp.cek(not exists (select 1 from stok_mutasi where tanggal = '2026-11-03'), 'Generate gagal tidak menulis apa pun');
+
+-- Rekap simulasi (modul 4.4): Budi DSP terjual 12, N+ 1.
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty)
+select '00000000-0000-0000-0000-0000000000b1', p.id, '2026-11-02', x.jenis::jenis_mutasi_stok, x.qty
+from (values ('terjual', -12), ('nplus', -1)) x(jenis, qty) cross join produk p where p.kode = 'DSP';
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+-- Penambahan 5 → baris baru; bon awal DSP Budi 10 → sisa 10 + 5 − 12 − 1 = 2.
+select pg_temp.cek(public.simpan_bon_karyawan('2026-11-02', '00000000-0000-0000-0000-0000000000b1',
+  jsonb_build_array(jsonb_build_object('produk_id', (select id from produk where kode = 'DSP'), 'bon_awal', 10, 'penambahan', 5)))
+  = '{"diubah":0,"ditambah":1}'::jsonb, 'Penambahan 5 tersimpan, bon awal sama → tidak diubah');
+select pg_temp.cek((select (bon_awal, penambahan, terjual, nplus, sisa) = (10, 5, 12, 1, 2) from v_stok_harian v join produk p on p.id = v.produk_id
+                    where v.tanggal = '2026-11-02' and p.kode = 'DSP' and v.karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
+  'v_stok_harian: bon 10 + tambah 5 − terjual 12 − N+ 1 = sisa 2 (N+ terpisah)');
+-- Penambahan kedua → baris kedua, dibuat_oleh admin.
+select public.simpan_bon_karyawan('2026-11-02', '00000000-0000-0000-0000-0000000000b1',
+  jsonb_build_array(jsonb_build_object('produk_id', (select id from produk where kode = 'DSP'), 'penambahan', 3)));
+select pg_temp.cek((select count(*) from stok_mutasi m join produk p on p.id = m.produk_id
+                    where m.tanggal = '2026-11-02' and p.kode = 'DSP' and m.jenis = 'penambahan'
+                      and m.karyawan_id = '00000000-0000-0000-0000-0000000000b1'
+                      and m.dibuat_oleh = '00000000-0000-0000-0000-0000000000a1') = 2,
+  'Penambahan = 2 baris baru dengan dibuat_oleh admin (tidak menimpa)');
+-- Ubah bon awal Budi 10 → 8: sisa 8 + 8 − 13 = 3; Cici tetap 10.
+select pg_temp.cek(public.simpan_bon_karyawan('2026-11-02', '00000000-0000-0000-0000-0000000000b1',
+  jsonb_build_array(jsonb_build_object('produk_id', (select id from produk where kode = 'DSP'), 'bon_awal', 8)))
+  = '{"diubah":1,"ditambah":0}'::jsonb, 'Bon awal Budi diubah ke 8');
+select pg_temp.cek((select sisa from v_stok_harian v join produk p on p.id = v.produk_id
+                    where v.tanggal = '2026-11-02' and p.kode = 'DSP' and v.karyawan_id = '00000000-0000-0000-0000-0000000000b1') = 3
+               and (select bon_awal from v_stok_harian v join produk p on p.id = v.produk_id
+                    where v.tanggal = '2026-11-02' and p.kode = 'DSP' and v.karyawan_id = '00000000-0000-0000-0000-0000000000b2') = 10,
+  'Sisa Budi = 3; bon awal Cici tetap 10');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'stok_mutasi' and aksi = 'UPDATE') = 1, 'Ubah bon awal tercatat di audit');
+commit;
+
+-- Bon awal 4 → sisa 4 + 8 − 13 = −1 → ditolak; penambahan DCK di simpan yang sama ikut batal.
+do $$
+declare v_pesan text;
+begin
+  begin
+    set local role authenticated;
+    perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+    perform public.simpan_bon_karyawan('2026-11-02', '00000000-0000-0000-0000-0000000000b1',
+      jsonb_build_array(
+        jsonb_build_object('produk_id', (select id from public.produk where kode = 'DCK'), 'penambahan', 4),
+        jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'bon_awal', 4)));
+    raise exception 'GAGAL: bon awal yang membuat sisa < 0 diterima';
+  exception when raise_exception then
+    get stacked diagnostics v_pesan = message_text;
+  end;
+  if v_pesan not like '%sisa menjadi -1%minimal 5%' then
+    raise exception 'GAGAL: pesan tidak sesuai: %', v_pesan;
+  end if;
+  raise notice 'OK  Bon awal yang membuat sisa < 0 ditolak: %', v_pesan;
+end $$;
+select pg_temp.cek((select bon_awal from v_stok_harian v join produk p on p.id = v.produk_id
+                    where v.tanggal = '2026-11-02' and p.kode = 'DSP' and v.karyawan_id = '00000000-0000-0000-0000-0000000000b1') = 8
+               and not exists (select 1 from stok_mutasi m join produk p on p.id = m.produk_id
+                               where m.tanggal = '2026-11-02' and p.kode = 'DCK' and m.jenis = 'penambahan'),
+  'Simpan gagal: bon awal tetap 8, penambahan DCK tidak tersimpan');
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_bon_karyawan('2026-11-02', '00000000-0000-0000-0000-0000000000b1',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'LBD'), 'penambahan', 5)));
+  raise exception 'GAGAL: penambahan tanpa bon awal diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Penambahan produk tanpa bon awal ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_bon_karyawan('2026-10-31', '00000000-0000-0000-0000-0000000000b1',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'penambahan', 5)));
+  raise exception 'GAGAL: penambahan hari Sabtu diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Penambahan hari Sabtu ditolak';
+end $$;
+
+-- Hapus penambahan: 3 → sisa 3 − 3 = 0 (boleh); lalu 5 → −5 (ditolak).
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.hapus_penambahan((select m.id from stok_mutasi m join produk p on p.id = m.produk_id
+  where m.tanggal = '2026-11-02' and p.kode = 'DSP' and m.jenis = 'penambahan' and m.qty = 3
+    and m.karyawan_id = '00000000-0000-0000-0000-0000000000b1'));
+select pg_temp.cek((select (penambahan, sisa) = (5, 0) from v_stok_harian v join produk p on p.id = v.produk_id
+                    where v.tanggal = '2026-11-02' and p.kode = 'DSP' and v.karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
+  'Hapus penambahan 3 → penambahan 5, sisa 0');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'stok_mutasi' and aksi = 'DELETE' and (data_lama ->> 'qty')::int = 3) = 1,
+  'Hapus penambahan tercatat di audit (data_lama)');
+commit;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.hapus_penambahan((select m.id from public.stok_mutasi m join public.produk p on p.id = m.produk_id
+    where m.tanggal = '2026-11-02' and p.kode = 'DSP' and m.jenis = 'penambahan'
+      and m.karyawan_id = '00000000-0000-0000-0000-0000000000b1'));
+  raise exception 'GAGAL: hapus penambahan yang membuat sisa < 0 diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Hapus penambahan yang membuat sisa < 0 ditolak';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.hapus_penambahan((select m.id from public.stok_mutasi m join public.produk p on p.id = m.produk_id
+    where m.tanggal = '2026-11-02' and p.kode = 'DSP' and m.jenis = 'bon_awal'
+      and m.karyawan_id = '00000000-0000-0000-0000-0000000000b2'));
+  raise exception 'GAGAL: bon awal terhapus lewat hapus_penambahan';
+exception when no_data_found then raise notice 'OK  hapus_penambahan hanya untuk baris penambahan';
+end $$;
+
+-- Sisa pembawaan
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek(public.simpan_sisa_pembawaan('2026-11-02',
+  jsonb_build_array(jsonb_build_object('produk_id', (select id from produk where kode = 'DSP'), 'qty', 7))) = 1,
+  'Sisa pembawaan DSP disimpan');
+select pg_temp.cek((select sisa_pembawaan from bon_stok_harian b join produk p on p.id = b.produk_id
+                    where b.tanggal = '2026-11-02' and p.kode = 'DSP') = 7, 'Sisa pembawaan DSP = 7');
+commit;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', true);
+  perform public.simpan_sisa_pembawaan('2026-11-02',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'LBD'), 'qty', 3)));
+  raise exception 'GAGAL: sisa pembawaan produk tanpa bon diterima';
+exception when raise_exception then
+  if sqlerrm like 'GAGAL%' then raise; end if;
+  raise notice 'OK  Sisa pembawaan produk tanpa bon ditolak';
+end $$;
+
+-- Motoris: hanya membaca stok miliknya, tidak bisa menulis.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek(not exists (select 1 from v_stok_harian where karyawan_id <> '00000000-0000-0000-0000-0000000000b1')
+               and (select count(*) from v_stok_harian where tanggal = '2026-11-02') = 3,
+  'Motoris: hanya stok miliknya (DSP, DCK, RTD)');
+select pg_temp.cek((select count(*) from bon_stok_harian) = 0, 'Motoris tidak melihat bon_stok_harian');
+update stok_mutasi set qty = 999 where jenis = 'bon_awal';
+delete from stok_mutasi;
+select pg_temp.cek(not exists (select 1 from stok_mutasi where qty = 999)
+               and (select count(*) from stok_mutasi where tanggal = '2026-11-02') > 0, 'Motoris tidak bisa ubah/hapus stok');
+commit;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  insert into public.stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty)
+  select '00000000-0000-0000-0000-0000000000b1', id, '2026-11-02', 'penambahan', 50 from public.produk where kode = 'DSP';
+  raise exception 'GAGAL: motoris bisa insert stok langsung';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa insert stok langsung';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.generate_bon_awal('2026-11-03',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 50)),
+    array['00000000-0000-0000-0000-0000000000b1']::uuid[]);
+  raise exception 'GAGAL: motoris bisa generate bon';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa generate bon';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.simpan_bon_karyawan('2026-11-02', '00000000-0000-0000-0000-0000000000b1',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'penambahan', 50)));
+  raise exception 'GAGAL: motoris bisa menambah bon';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa menambah bon';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.hapus_penambahan((select id from public.stok_mutasi where jenis = 'penambahan' limit 1));
+  raise exception 'GAGAL: motoris bisa hapus penambahan';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa hapus penambahan';
+end $$;
+do $$ begin
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', true);
+  perform public.simpan_sisa_pembawaan('2026-11-02',
+    jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 1)));
+  raise exception 'GAGAL: motoris bisa simpan sisa pembawaan';
+exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa simpan sisa pembawaan';
+end $$;
+
 \echo SEMUA UJI LULUS

@@ -1,0 +1,351 @@
+"use client";
+
+import { Fragment, useMemo, useState, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { ChevronDown, ChevronRight, Loader2, Save, Search, Trash2, Undo2 } from "lucide-react";
+import { toast } from "sonner";
+import { hapusPenambahan, simpanBonKaryawan } from "@/app/admin/bon-stok/actions";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatBulat } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import {
+  LABEL_KATEGORI,
+  periksaQty,
+  saringQty,
+  teksKeQty,
+  type BarisMotorisBon,
+  type BarisPenambahan,
+  type BarisProdukBon,
+  type BarisStok,
+} from "@/lib/validasi/bon-stok";
+
+type Props = {
+  tanggal: string;
+  libur: boolean;
+  karyawanDipilih: string | null;
+  motoris: BarisMotorisBon[];
+  produk: BarisProdukBon[];
+  stok: BarisStok[];
+  penambahan: BarisPenambahan[];
+};
+
+const formatJam = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
+
+export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, produk, stok, penambahan }: Props) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const [cari, setCari] = useState("");
+  const [sedangProses, mulai] = useTransition();
+  const [riwayatBuka, setRiwayatBuka] = useState<Set<string>>(new Set());
+  const [hapus, setHapus] = useState<{ baris: BarisPenambahan; nama: string } | null>(null);
+
+  const punyaBon = useMemo(() => new Set(stok.map((s) => s.karyawan_id)), [stok]);
+  const karyawan = motoris.find((m) => m.id === karyawanDipilih) ?? null;
+
+  // Baris = semua produk yang masuk bon karyawan ini (urutan produk: rokok lalu Gonusa).
+  const stokKaryawan = useMemo(() => {
+    if (!karyawan) return [];
+    const peta = new Map(stok.filter((s) => s.karyawan_id === karyawan.id).map((s) => [s.produk_id, s]));
+    return produk.filter((p) => peta.has(p.id)).map((p) => ({ produk: p, stok: peta.get(p.id)! }));
+  }, [karyawan, stok, produk]);
+
+  const [bonAwal, setBonAwal] = useState<Record<string, string>>(() =>
+    Object.fromEntries(stokKaryawan.map((b) => [b.produk.id, String(b.stok.bon_awal)])),
+  );
+  const [tambah, setTambah] = useState<Record<string, string>>({});
+
+  const baris = stokKaryawan.map(({ produk: p, stok: s }) => {
+    const teksBon = bonAwal[p.id] ?? String(s.bon_awal);
+    const bonBaru = teksKeQty(teksBon);
+    const tambahBaru = teksKeQty(tambah[p.id] ?? "") ?? 0;
+    let galat = bonBaru === null ? "Bon awal wajib diisi" : periksaQty(bonBaru) ?? periksaQty(tambahBaru);
+    const bon = bonBaru ?? s.bon_awal;
+    const total = bon + s.penambahan + tambahBaru;
+    const sisa = s.sisa - s.bon_awal + bon + tambahBaru;
+    if (!galat && sisa < 0) galat = `Sisa jadi ${sisa}. Bon awal minimal ${bon - sisa}.`;
+    const bonBerubah = bonBaru !== null && bonBaru !== s.bon_awal;
+    return {
+      produk: p,
+      stok: s,
+      teksBon,
+      galat,
+      total,
+      sisa,
+      bonBerubah,
+      tambahBaru,
+      riwayat: penambahan.filter((r) => r.karyawan_id === s.karyawan_id && r.produk_id === p.id),
+    };
+  });
+  const diubah = baris.filter((b) => b.bonBerubah || b.tambahBaru > 0);
+  const adaGalat = baris.some((b) => b.galat);
+
+  const tampilMotoris = useMemo(() => {
+    const q = cari.trim().toLowerCase();
+    return q ? motoris.filter((m) => [m.nama, m.id_karyawan ?? ""].some((t) => t.toLowerCase().includes(q))) : motoris;
+  }, [motoris, cari]);
+
+  function pilihKaryawan(id: string) {
+    if (id === karyawanDipilih) return;
+    if (diubah.length && !window.confirm("Perubahan yang belum disimpan akan hilang. Lanjut pilih karyawan lain?")) return;
+    const q = new URLSearchParams({ tanggal, tab: "karyawan", karyawan: id });
+    router.replace(`${pathname}?${q}`, { scroll: false });
+  }
+
+  function batalkan() {
+    setBonAwal(Object.fromEntries(stokKaryawan.map((b) => [b.produk.id, String(b.stok.bon_awal)])));
+    setTambah({});
+  }
+
+  function simpan() {
+    if (!karyawan || !diubah.length) return;
+    if (adaGalat) {
+      toast.error("Ada isian yang tidak valid (ditandai merah). Perbaiki dulu sebelum menyimpan.");
+      return;
+    }
+    mulai(async () => {
+      const hasil = await simpanBonKaryawan({
+        tanggal,
+        karyawan_id: karyawan.id,
+        items: diubah.map((b) => ({
+          produk_id: b.produk.id,
+          ...(b.bonBerubah ? { bon_awal: teksKeQty(b.teksBon) ?? 0 } : {}),
+          ...(b.tambahBaru > 0 ? { penambahan: b.tambahBaru } : {}),
+        })),
+      });
+      if (!hasil.ok) toast.error(hasil.pesan, { duration: 10000 });
+      else toast.success(hasil.pesan);
+    });
+  }
+
+  function jalankanHapus() {
+    if (!hapus) return;
+    mulai(async () => {
+      const hasil = await hapusPenambahan({ id: hapus.baris.id });
+      if (!hasil.ok) {
+        toast.error(hasil.pesan, { duration: 10000 });
+        return;
+      }
+      toast.success(hasil.pesan);
+      setHapus(null);
+    });
+  }
+
+  function toggleRiwayat(id: string) {
+    setRiwayatBuka((s) => {
+      const baru = new Set(s);
+      if (baru.has(id)) baru.delete(id);
+      else baru.add(id);
+      return baru;
+    });
+  }
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[16rem_1fr]">
+      {/* Daftar karyawan */}
+      <Card className="self-start py-3">
+        <CardContent className="space-y-2 px-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={cari} onChange={(e) => setCari(e.target.value)} placeholder="Cari nama atau ID…" className="h-9 pl-8" aria-label="Cari karyawan" />
+          </div>
+          <ul className="max-h-64 space-y-0.5 overflow-y-auto lg:max-h-[28rem]">
+            {tampilMotoris.map((m) => (
+              <li key={m.id}>
+                <button
+                  type="button"
+                  onClick={() => pilihKaryawan(m.id)}
+                  aria-current={m.id === karyawanDipilih ? "true" : undefined}
+                  className={cn(
+                    "flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-muted",
+                    m.id === karyawanDipilih && "bg-accent text-accent-foreground hover:bg-accent",
+                  )}
+                >
+                  <span className="flex-1 truncate">{m.nama}</span>
+                  {punyaBon.has(m.id) ? (
+                    <span className="size-2 shrink-0 rounded-full bg-success" title="Sudah punya bon" />
+                  ) : (
+                    <span className="size-2 shrink-0 rounded-full bg-muted-foreground/40" title="Belum punya bon" />
+                  )}
+                </button>
+              </li>
+            ))}
+            {!tampilMotoris.length && <li className="px-2 py-1 text-sm text-muted-foreground">Tidak ditemukan.</li>}
+          </ul>
+        </CardContent>
+      </Card>
+
+      {/* Tabel bon karyawan */}
+      <div className="min-w-0 space-y-3">
+        {!karyawan ? (
+          <Card>
+            <CardContent className="py-8 text-center text-sm text-muted-foreground">Pilih karyawan untuk melihat dan mengubah bonnya.</CardContent>
+          </Card>
+        ) : !stokKaryawan.length ? (
+          <Card>
+            <CardContent className="py-8 text-center text-sm text-muted-foreground">
+              {karyawan.nama} belum punya bon awal pada tanggal ini. Buat lewat tab Bon awal.
+            </CardContent>
+          </Card>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="flex-1 text-base font-semibold">
+                {karyawan.nama} <span className="text-sm font-normal text-muted-foreground">{karyawan.id_karyawan}</span>
+              </h2>
+              {diubah.length > 0 && (
+                <Button variant="outline" className="h-9" onClick={batalkan} disabled={sedangProses}>
+                  <Undo2 /> Batalkan
+                </Button>
+              )}
+              <Button className="h-9" onClick={simpan} disabled={libur || sedangProses || !diubah.length || adaGalat}>
+                {sedangProses ? <Loader2 className="animate-spin" /> : <Save />}
+                Simpan{diubah.length ? ` (${diubah.length})` : ""}
+              </Button>
+            </div>
+            <div className="overflow-x-auto rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Produk</TableHead>
+                    <TableHead className="w-28">Bon awal</TableHead>
+                    <TableHead className="text-right">Penambahan</TableHead>
+                    <TableHead className="w-28">Tambah</TableHead>
+                    <TableHead className="text-right">Total</TableHead>
+                    <TableHead className="text-right">Terjual</TableHead>
+                    <TableHead className="text-right">N+</TableHead>
+                    <TableHead className="text-right">Sisa</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {baris.map((b) => {
+                    const buka = riwayatBuka.has(b.produk.id);
+                    return (
+                      <Fragment key={b.produk.id}>
+                        <TableRow data-state={b.bonBerubah || b.tambahBaru > 0 ? "selected" : undefined}>
+                          <TableCell>
+                            <div className="font-medium">{b.produk.nama}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {LABEL_KATEGORI[b.produk.kategori]} · {b.produk.satuan}
+                            </div>
+                            {b.galat && <div className="mt-1 text-xs text-destructive">{b.galat}</div>}
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              inputMode="numeric"
+                              value={b.teksBon}
+                              onChange={(e) => setBonAwal((s) => ({ ...s, [b.produk.id]: saringQty(e.target.value) }))}
+                              aria-label={`Bon awal ${b.produk.nama}`}
+                              aria-invalid={!!b.galat}
+                              className="h-9 w-24 text-right tabular-nums"
+                              disabled={libur}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums">
+                            {b.riwayat.length ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleRiwayat(b.produk.id)}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-md px-1 hover:bg-muted"
+                                aria-expanded={buka}
+                                aria-label={`Riwayat penambahan ${b.produk.nama}`}
+                              >
+                                {buka ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                                {formatBulat(b.stok.penambahan)}
+                                <Badge variant="secondary">{b.riwayat.length}×</Badge>
+                              </button>
+                            ) : (
+                              formatBulat(b.stok.penambahan)
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <Input
+                              inputMode="numeric"
+                              value={tambah[b.produk.id] ?? ""}
+                              onChange={(e) => setTambah((s) => ({ ...s, [b.produk.id]: saringQty(e.target.value) }))}
+                              placeholder="0"
+                              aria-label={`Tambah ${b.produk.nama}`}
+                              className="h-9 w-24 text-right tabular-nums"
+                              disabled={libur}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right font-medium tabular-nums">{formatBulat(b.total)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{formatBulat(b.stok.terjual)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{formatBulat(b.stok.nplus)}</TableCell>
+                          <TableCell className={cn("text-right font-semibold tabular-nums", b.sisa < 0 && "text-destructive")}>
+                            {formatBulat(b.sisa)}
+                          </TableCell>
+                        </TableRow>
+                        {buka &&
+                          b.riwayat.map((r) => (
+                            <TableRow key={r.id} className="bg-muted/40 hover:bg-muted/40">
+                              <TableCell colSpan={2} className="pl-6 text-xs text-muted-foreground">
+                                {formatJam.format(new Date(r.dibuat_pada))} · oleh {r.oleh ?? "—"}
+                              </TableCell>
+                              <TableCell className="text-right text-xs tabular-nums">+{formatBulat(r.qty)}</TableCell>
+                              <TableCell colSpan={5}>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-8 text-destructive hover:text-destructive"
+                                  onClick={() => setHapus({ baris: r, nama: b.produk.nama })}
+                                  disabled={sedangProses}
+                                >
+                                  <Trash2 /> Hapus
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                      </Fragment>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Total = bon awal + penambahan tercatat + tambah baru. Setiap penambahan disimpan sebagai catatan baru beserta admin yang menginput.
+              Perubahan ditolak bila membuat sisa kurang dari 0.
+            </p>
+          </>
+        )}
+      </div>
+
+      <AlertDialog open={!!hapus} onOpenChange={(b) => !b && !sedangProses && setHapus(null)}>
+        <AlertDialogContent>
+          {hapus && (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  Hapus penambahan {hapus.nama} +{formatBulat(hapus.baris.qty)}?
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  Dicatat pukul {formatJam.format(new Date(hapus.baris.dibuat_pada))} oleh {hapus.baris.oleh ?? "—"}. Penghapusan tercatat di audit log dan
+                  ditolak bila membuat sisa kurang dari 0.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={sedangProses}>Batal</AlertDialogCancel>
+                <Button variant="destructive" onClick={jalankanHapus} disabled={sedangProses}>
+                  {sedangProses && <Loader2 className="animate-spin" />}
+                  Hapus
+                </Button>
+              </AlertDialogFooter>
+            </>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
