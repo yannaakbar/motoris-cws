@@ -178,6 +178,14 @@ function kolomKategori(kategori: KategoriProduk): ColumnDef<BarisProduk>[] {
         header: "Peran KPI",
         cell: ({ getValue }) => (getValue() === "gdp" ? <Badge className="bg-accent text-accent-foreground">EC GDP</Badge> : kosong),
       },
+      {
+        accessorKey: "prioritas",
+        header: "Prioritas",
+        cell: ({ getValue }) => {
+          const v = getValue<"p1" | "p2" | null>();
+          return v ? <Badge className="bg-primary text-primary-foreground">{v.toUpperCase()}</Badge> : kosong;
+        },
+      },
       status,
     ];
   }

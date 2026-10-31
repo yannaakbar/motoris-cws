@@ -24,6 +24,7 @@ type Props = {
 
 // Radix Select tidak menerima value "", jadi "kosong" dipakai untuk isi per bal tidak diisi.
 const ISI_KOSONG = "kosong";
+const BUKAN_PRIORITAS = "bukan";
 
 function nilaiAwal(p: BarisProduk | null, urutan: number, hariIni: string): InputRokok {
   return {
@@ -34,6 +35,7 @@ function nilaiAwal(p: BarisProduk | null, urutan: number, hariIni: string): Inpu
     is_flat: p?.is_flat ?? false,
     flat_per_motoris: p?.flat_per_motoris != null ? String(p.flat_per_motoris) : "",
     gdp: p?.peran_kpi === "gdp",
+    prioritas: p?.prioritas ?? "",
     urutan: String(p?.urutan ?? urutan),
     harga: "",
     berlaku_mulai: hariIni,
@@ -126,6 +128,22 @@ function IsiForm({ produk, urutanBerikutnya, hariIni, onSelesai }: Omit<Props, "
               <SelectItem value={ISI_KOSONG}>Belum diisi</SelectItem>
               <SelectItem value="200">200 bks</SelectItem>
               <SelectItem value="100">100 bks</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field id="prioritas" label="Prioritas" galat={galat.prioritas} bantuan="Label di form rekap & laporan. EC P1/P2 tetap diisi manual motoris.">
+          <Select
+            value={nilai.prioritas || BUKAN_PRIORITAS}
+            onValueChange={(v) => ubah("prioritas", v === BUKAN_PRIORITAS ? "" : (v as "p1" | "p2"))}
+            disabled={sedangProses}
+          >
+            <SelectTrigger id="prioritas" className="h-10! w-full" aria-invalid={galat.prioritas ? true : undefined}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={BUKAN_PRIORITAS}>Bukan prioritas</SelectItem>
+              <SelectItem value="p1">P1 (Prioritas 1)</SelectItem>
+              <SelectItem value="p2">P2 (Prioritas 2)</SelectItem>
             </SelectContent>
           </Select>
         </Field>

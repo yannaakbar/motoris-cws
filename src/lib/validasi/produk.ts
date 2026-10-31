@@ -70,6 +70,11 @@ const dasarRokok = z.object({
   is_flat: z.boolean(),
   flat_per_motoris: z.string().trim().optional(),
   gdp: z.boolean(),
+  // Brand prioritas (keputusan No. 23): "" = bukan prioritas.
+  prioritas: z
+    .union([z.enum(["p1", "p2"], { message: "Prioritas P1, P2, atau bukan prioritas" }), z.literal("")])
+    .optional()
+    .transform((v) => (v ? v : null)),
   urutan: skemaUrutan,
 });
 
@@ -146,13 +151,14 @@ export type BarisProduk = {
   is_flat: boolean;
   flat_per_motoris: number | null;
   peran_kpi: PeranKpi | null;
+  prioritas: "p1" | "p2" | null;
   urutan: number;
   is_active: boolean;
   harga_berlaku: number | null;
 };
 
 export const KOLOM_PRODUK =
-  "id, kode, nama, nama_cetak, kategori, sub_kategori, satuan, isi_per_bal, is_flat, flat_per_motoris, peran_kpi, urutan, is_active, harga_berlaku";
+  "id, kode, nama, nama_cetak, kategori, sub_kategori, satuan, isi_per_bal, is_flat, flat_per_motoris, peran_kpi, prioritas, urutan, is_active, harga_berlaku";
 
 export type BarisRiwayatHarga = {
   id: string;

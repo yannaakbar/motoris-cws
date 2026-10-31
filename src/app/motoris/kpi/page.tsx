@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { wajibPeran } from "@/lib/auth/sesi";
 import { formatPeriode, formatTanggal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
+import { KOLOM_REALISASI, type BarisRealisasi } from "@/lib/validasi/realisasi";
 import { KOLOM_TARGET, targetTidakLengkap, type BarisTarget } from "@/lib/validasi/target";
 
 export const metadata: Metadata = { title: "KPI" };
@@ -48,6 +49,11 @@ export default async function HalamanKpi() {
     .eq("periode_id", periode.id)
     .is("dihapus_pada", null)
     .maybeSingle<BarisTarget>();
+  const { data: realisasi } = await supabase
+    .from("realisasi_kpi")
+    .select(KOLOM_REALISASI)
+    .eq("periode_id", periode.id)
+    .maybeSingle<BarisRealisasi>();
 
   return (
     <div className="space-y-3">
@@ -78,13 +84,15 @@ export default async function HalamanKpi() {
               <AlertDescription>Target Call, Kopi, atau HK masih 0. Hubungi admin.</AlertDescription>
             </Alert>
           )}
-          <GridTargetKpi target={target} />
+          <GridTargetKpi target={target} realisasi={realisasi} />
         </>
       )}
 
       <Card className="border-dashed">
         <CardContent className="py-4 text-center text-sm text-muted-foreground">
-          Realisasi, achievement, dan sisa HK akan tampil di sini.
+          {realisasi
+            ? `Realisasi = rata-rata per hari dari ${realisasi.hk_aktual} HK aktual (Kopi = total). Achievement dan sisa HK menyusul.`
+            : "Realisasi tampil setelah rekap pertama periode ini."}
         </CardContent>
       </Card>
     </div>

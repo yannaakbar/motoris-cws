@@ -75,8 +75,11 @@ insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty, ref_id)
 select '00000000-0000-0000-0000-0000000000b1', p.id, '2026-10-26', x.jenis::jenis_mutasi_stok, x.qty, null
 from (values ('DSP','bon_awal',10),('DSP','penambahan',5),('DSP','terjual',-10)) x(kode,jenis,qty) join produk p on p.kode = x.kode;
 
+-- Sejak 0017 insert target memicu hitung ulang, jadi baris realisasi sudah ada → upsert.
 insert into realisasi_kpi (periode_id, karyawan_id, ec_p1, call, kopi, hk_aktual, status_kpi) values
- ('11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1', 22, 45, 3, 1, 'gugur');
+ ('11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1', 22, 45, 3, 1, 'gugur')
+on conflict (periode_id, karyawan_id) do update set
+  ec_p1 = excluded.ec_p1, call = excluded.call, kopi = excluded.kopi, hk_aktual = excluded.hk_aktual, status_kpi = excluded.status_kpi;
 
 insert into insentif (id, periode_id, karyawan_id, status_kpi, insentif_ec_p1, total) values
  ('33333333-0000-0000-0000-000000000001','11111111-0000-0000-0000-000000000001','00000000-0000-0000-0000-0000000000b1','lolos',150000,150000);
@@ -1083,5 +1086,235 @@ do $$ begin
   raise exception 'GAGAL: motoris bisa simpan sisa pembawaan';
 exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa simpan sisa pembawaan';
 end $$;
+
+-- 16. Rekap harian & realisasi KPI (0017)
+-- Data: Eka (e1) motoris baru, periode 2–6 Nov 2026, target EC P1 20, EC P2 10, GDP 5, Omset 60, Call 40, Kopi 10, HK 3.
+-- Bon Eka 2–4 Nov: DSP 40, LBD 40, KOP 10, DCK 10. Produk N+ = DCK. Fungsi inti dipanggil langsung (superuser) untuk tanggal tetap.
+create or replace function pg_temp.data_rekap(p_call int, p_ec_p1 int, p_ec_p2 int, p_items text, p_nplus int default 0)
+returns jsonb language sql as $$
+  select jsonb_build_object('call', p_call, 'ec_p1', p_ec_p1, 'ec_p2', p_ec_p2, 'nplus', p_nplus,
+    'tunai_gonusa', 0, 'transfer', 0, 'biaya', 0,
+    'items', coalesce((
+      select jsonb_agg(jsonb_build_object('produk_id', p.id, 'ec', split_part(x, ':', 2)::int, 'qty', split_part(x, ':', 3)::int))
+      from unnest(string_to_array(nullif(p_items, ''), ',')) x
+      join public.produk p on p.kode = split_part(x, ':', 1)), '[]'::jsonb));
+$$;
+create or replace function pg_temp.realisasi(p_karyawan uuid) returns text language sql as $$
+  select format('%s/%s/%s/%s/%s/%s/%s/%s', hk_aktual, call, ec_p1, ec_p2, ec_gdp, omset, kopi, status_kpi)
+  from public.realisasi_kpi
+  where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = p_karyawan;
+$$;
+-- Jalankan SQL yang harus ditolak dengan pesan sesuai pola.
+create or replace function pg_temp.harus_gagal(p_sql text, p_pola text, p_nama text) returns void language plpgsql as $$
+declare v_pesan text; v_kode text;
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    get stacked diagnostics v_pesan = message_text, v_kode = returned_sqlstate;
+  end;
+  if v_pesan is null then raise exception 'GAGAL: % (diterima)', p_nama; end if;
+  if v_pesan not like p_pola then raise exception 'GAGAL: % — pesan: % (%)', p_nama, v_pesan, v_kode; end if;
+  raise notice 'OK  %', p_nama;
+end $$;
+create or replace function pg_temp.sisa(p_karyawan uuid, p_kode text, p_tanggal date) returns integer language sql as $$
+  select v.sisa from public.v_stok_harian v join public.produk p on p.id = v.produk_id
+  where v.karyawan_id = p_karyawan and p.kode = p_kode and v.tanggal = p_tanggal;
+$$;
+
+insert into auth.users (id, email, raw_app_meta_data) values
+ ('00000000-0000-0000-0000-0000000000e1', 'eka@cws.test', '{"role":"motoris","nama":"Eka","id_karyawan":"KRY005"}');
+update produk set is_active = true where kode = 'KOP';
+insert into setting_umum (id, produk_nplus_id) select 1, id from produk where kode = 'DCK'
+on conflict (id) do update set produk_nplus_id = excluded.produk_nplus_id;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai)
+values ('11111111-0000-0000-0000-000000000005', 11, 2026, '2026-11-02', '2026-11-06');
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk)
+values ('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', 20, 10, 5, 60, 40, 10, 3);
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '0/0/0/0/0/0/0/lolos'
+                or pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '0/0/0/0/0/0/0/gugur',
+  'Target baru → baris realisasi dibuat otomatis (HK 0)');
+select public.generate_bon_awal(d::date,
+  (select jsonb_agg(jsonb_build_object('produk_id', id, 'qty', case when kode in ('DSP', 'LBD') then 40 else 10 end))
+   from produk where kode in ('DSP', 'LBD', 'KOP', 'DCK')),
+  array['00000000-0000-0000-0000-0000000000e1']::uuid[])
+from unnest(array['2026-11-02', '2026-11-03', '2026-11-04']) d;
+commit;
+
+-- Contoh PRD: Sen, Sel, Rab → HK 3; Call 121/3 = 40,33 → 40; EC P1 20; EC P2 10; GDP 15/3 = 5; Omset 180/3 = 60 (N+ tidak ikut); Kopi 11 → LOLOS.
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(42, 21, 11, 'DSP:5:30,LBD:3:25,KOP:2:4'));
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(38, 19, 9,  'DSP:6:32,LBD:4:30,KOP:1:3'));
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-04', pg_temp.data_rekap(41, 20, 10, 'DSP:4:33,LBD:5:30,KOP:2:4', 2));
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos',
+  'Realisasi contoh: HK 3, Call 40, EC P1 20, EC P2 10, GDP 5, Omset 60, Kopi 11, LOLOS');
+select pg_temp.cek((select (total_qty_rokok, total_nominal_rokok) = (62, 32 * 23500 + 30 * 37400::bigint)
+                    from v_rekap_harian_total where karyawan_id = '00000000-0000-0000-0000-0000000000e1' and tanggal = '2026-11-03'),
+  'Nominal rokok Selasa = harga snapshot × QTY (DSP 23.500 berlaku 1 Nov, LBD 37.400)');
+select pg_temp.cek(pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DSP', '2026-11-02') = 10
+               and pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DCK', '2026-11-04') = 8
+               and (select nplus_produk_id from rekap_harian where karyawan_id = '00000000-0000-0000-0000-0000000000e1' and tanggal = '2026-11-04')
+                   = (select id from produk where kode = 'DCK'),
+  'Stok terpotong: DSP Senin 40 − 30 = 10; N+ memotong DCK Rabu 10 − 2 = 8; produk N+ disalin ke rekap');
+
+-- Edit di hari yang sama: mutasi lama diganti, tidak dobel.
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(42, 21, 11, 'DSP:5:35,LBD:3:25,KOP:2:4'));
+select pg_temp.cek(pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DSP', '2026-11-02') = 5
+               and (select count(*) from stok_mutasi where karyawan_id = '00000000-0000-0000-0000-0000000000e1'
+                    and tanggal = '2026-11-02' and jenis = 'terjual') = 3,
+  'Edit rekap: DSP 35 → sisa 5, mutasi terjual tetap 3 baris');
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(42, 21, 11, 'DSP:5:30,LBD:3:25,KOP:2:4'));
+select pg_temp.cek(pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DSP', '2026-11-02') = 10
+               and pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos',
+  'Edit kembali: sisa DSP 10, realisasi kembali LOLOS');
+
+-- Validasi rekap
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(0, 0, 0, ''))$$,
+  '%Call minimal 1%', 'Call 0 ditolak');
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(42, 21, 11, 'DSP:5:3'))$$,
+  '%EC (5) tidak boleh melebihi QTY (3)%', 'EC > QTY ditolak');
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-04', pg_temp.data_rekap(41, 20, 10, 'DSP:4:41', 2))$$,
+  'D SUPER: QTY (41) melebihi stok (tersedia 40)%', 'QTY > sisa ditolak');
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-04', pg_temp.data_rekap(41, 20, 10, 'DSP:4:33', 11))$$,
+  'D COKLAT: QTY + N+ (11) melebihi stok (tersedia 10)%', 'N+ > sisa ditolak');
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-05', pg_temp.data_rekap(10, 1, 0, 'DSP:1:1'))$$,
+  'Belum ada bon untuk D SUPER, hubungi admin', 'QTY tanpa bon ditolak');
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-07', pg_temp.data_rekap(10, 1, 0, ''))$$,
+  '%Sabtu/Minggu%', 'Rekap hari Sabtu ditolak');
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(42, 21, 11, 'DSP:5:30,DSP:1:1'))$$,
+  '%lebih dari sekali%', 'Produk dobel ditolak');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos'
+               and pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DSP', '2026-11-04') = 7,
+  'Rekap yang ditolak tidak mengubah stok & realisasi');
+
+-- Pembulatan setengah ke atas: Cici tanpa target, Call 40 + 41 dalam 2 HK = 40,5 → 41.
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000b2', '2026-11-02', pg_temp.data_rekap(40, 0, 0, ''));
+select public._simpan_rekap('00000000-0000-0000-0000-0000000000b2', '2026-11-03', pg_temp.data_rekap(41, 0, 0, ''));
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000b2') = '2/41/0/0/0/0/0/target_tidak_ada',
+  'Call 81/2 = 40,5 → 41; tanpa target → target_tidak_ada');
+
+-- Ubah target → status berubah (trigger target_kpi).
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+update target_kpi set hk = 5 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '%/gugur', 'Target HK 5, HK aktual 3 → GUGUR');
+update target_kpi set hk = 3, kopi = 0 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '%/target_tidak_ada', 'Target Kopi 0 → target_tidak_ada');
+update target_kpi set kopi = 10 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos', 'Target dipulihkan → LOLOS');
+commit;
+
+-- Koreksi admin: alasan wajib, tercatat di audit; tanggal lampau boleh, masa depan tidak.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(39, 19, 9, 'DSP:6:32,LBD:4:30,KOP:1:3'), ' ')$$,
+  'Alasan wajib diisi%', 'Koreksi tanpa alasan ditolak');
+select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(39, 19, 9, 'DSP:6:32,LBD:4:30,KOP:1:3'), 'Salah ketik Call uji');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '3/41/%', 'Koreksi Call 38 → 39: (42+39+41)/3 = 40,67 → 41');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'rekap_harian' and aksi = 'UPDATE' and alasan = 'Salah ketik Call uji') = 1,
+  'Koreksi rekap tercatat di audit dengan alasan');
+select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(38, 19, 9, 'DSP:6:32,LBD:4:30,KOP:1:3'), 'Kembalikan uji');
+select pg_temp.harus_gagal($$select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2099-01-05', pg_temp.data_rekap(10, 0, 0, ''), 'Masa depan')$$,
+  '%akan datang%', 'Koreksi tanggal masa depan ditolak');
+-- Hapus rekap Rabu: soft delete, stok kembali, HK turun; lalu ditambah lagi sebagai rekap terlewat.
+select public.hapus_rekap((select id from rekap_harian where karyawan_id = '00000000-0000-0000-0000-0000000000e1' and tanggal = '2026-11-04'), 'Salah orang uji');
+select pg_temp.cek(pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DSP', '2026-11-04') = 40
+               and pg_temp.sisa('00000000-0000-0000-0000-0000000000e1', 'DCK', '2026-11-04') = 10
+               and pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '2/%'
+               and (select count(*) from rekap_harian where karyawan_id = '00000000-0000-0000-0000-0000000000e1'
+                    and tanggal = '2026-11-04' and dihapus_pada is not null) = 1
+               and not exists (select 1 from v_rekap_harian_total where karyawan_id = '00000000-0000-0000-0000-0000000000e1' and tanggal = '2026-11-04'),
+  'Hapus rekap: soft delete, stok DSP & DCK kembali, HK aktual 2');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'rekap_harian' and alasan = 'Salah orang uji') = 1, 'Hapus rekap tercatat di audit');
+select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-04', pg_temp.data_rekap(41, 20, 10, 'DSP:4:33,LBD:5:30,KOP:2:4', 2), 'Rekap terlewat uji');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos', 'Tambah rekap terlewat → kembali LOLOS');
+commit;
+
+-- Override: dilewati hitung ulang; batalkan → dihitung ulang.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.override_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', '{"call":30}', '')$$,
+  'Alasan wajib diisi%', 'Override tanpa alasan ditolak');
+select pg_temp.cek(public.override_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1',
+  '{"ec_p1":20,"ec_p2":10,"ec_gdp":5,"omset":60,"call":30,"kopi":11,"hk_aktual":3}', 'Override uji') = 'gugur',
+  'Override Call 30 → status dihitung GUGUR');
+select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005');
+select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(38, 19, 9, 'DSP:6:32,LBD:4:30,KOP:1:3'), 'Simpan ulang uji');
+select pg_temp.cek((select (is_override, call) = (true, 30) from realisasi_kpi
+                    where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1'),
+  'Baris override tidak ditimpa hitung ulang maupun simpan rekap');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'realisasi_kpi' and alasan = 'Override uji') = 1, 'Override tercatat di audit');
+select public.batalkan_override('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', 'Batal override uji');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos', 'Batalkan override → dihitung ulang, LOLOS');
+commit;
+
+-- Motoris: tidak bisa menulis rekap orang lain / tanggal lain / langsung ke tabel.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000b1', '2026-11-02', pg_temp.data_rekap(10, 0, 0, ''))$$,
+  'permission denied%', 'Motoris tidak bisa memanggil fungsi inti (karyawan/tanggal bebas)');
+select pg_temp.harus_gagal($$select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-05', pg_temp.data_rekap(10, 0, 0, ''), 'Coba-coba')$$,
+  'Akses ditolak', 'Motoris tidak bisa koreksi/tambah rekap tanggal lain');
+select pg_temp.harus_gagal($$select public.hapus_rekap((select id from public.rekap_harian limit 1), 'Coba-coba')$$,
+  'Akses ditolak', 'Motoris tidak bisa hapus rekap');
+select pg_temp.harus_gagal($$insert into public.rekap_harian (karyawan_id, tanggal, call) values ('00000000-0000-0000-0000-0000000000e1', '2026-11-05', 10)$$,
+  '%row-level security%', 'Motoris tidak bisa insert rekap langsung');
+select pg_temp.harus_gagal($$select public.override_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', '{"call":99}', 'Coba-coba')$$,
+  'Akses ditolak', 'Motoris tidak bisa override');
+select pg_temp.harus_gagal($$select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000b2')$$,
+  'Akses ditolak', 'Motoris tidak bisa hitung ulang realisasi orang lain');
+select pg_temp.cek(public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005') = 1, 'Motoris boleh hitung ulang realisasi dirinya');
+update rekap_harian set call = 99;
+select pg_temp.cek(not exists (select 1 from rekap_harian where call = 99)
+               and not exists (select 1 from rekap_harian where karyawan_id <> '00000000-0000-0000-0000-0000000000e1')
+               and (select count(*) from realisasi_kpi) = 1,
+  'Motoris hanya melihat rekap & realisasi miliknya, tidak bisa mengubah');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.data_rekap(10, 0, 0, ''))$$,
+  'Akses ditolak', 'Admin tidak bisa memakai wrapper motoris');
+commit;
+
+-- Periode ditutup: rekap, bon, target, realisasi, dan hitung ulang ditolak; boleh dibuka kembali.
+update periode_kpi set status = 'ditutup' where id = '11111111-0000-0000-0000-000000000005';
+select pg_temp.harus_gagal($$select public._simpan_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-02', pg_temp.data_rekap(43, 21, 11, 'DSP:5:30'))$$,
+  'Periode November 2026 sudah ditutup%', 'Rekap di periode ditutup ditolak');
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.hapus_rekap((select id from public.rekap_harian where karyawan_id = '00000000-0000-0000-0000-0000000000e1' and tanggal = '2026-11-02'), 'Uji tutup')$$,
+  '%sudah ditutup%', 'Hapus rekap di periode ditutup ditolak');
+select pg_temp.harus_gagal($$select public.generate_bon_awal('2026-11-05', jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'RTD'), 'qty', 5)), array['00000000-0000-0000-0000-0000000000e1']::uuid[])$$,
+  '%sudah ditutup%', 'Generate bon di periode ditutup ditolak');
+select pg_temp.harus_gagal($$select public.simpan_sisa_pembawaan('2026-11-02', jsonb_build_array(jsonb_build_object('produk_id', (select id from public.produk where kode = 'DSP'), 'qty', 1)))$$,
+  '%sudah ditutup%', 'Sisa pembawaan di periode ditutup ditolak');
+select pg_temp.harus_gagal($$update public.target_kpi set call = 41 where periode_id = '11111111-0000-0000-0000-000000000005'$$,
+  '%sudah ditutup%', 'Ubah target di periode ditutup ditolak');
+select pg_temp.harus_gagal($$select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005')$$,
+  '%sudah ditutup%', 'Hitung ulang di periode ditutup ditolak');
+select pg_temp.harus_gagal($$select public.override_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', '{"call":30}', 'Uji tutup')$$,
+  '%sudah ditutup%', 'Override di periode ditutup ditolak');
+update periode_kpi set status = 'nonaktif' where id = '11111111-0000-0000-0000-000000000005';
+select pg_temp.cek(public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005') >= 1, 'Periode dibuka kembali → hitung ulang boleh');
+commit;
+
+-- Ubah tanggal periode → realisasi dihitung ulang (Rabu keluar dari periode).
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+update periode_kpi set tgl_selesai = '2026-11-03' where id = '11111111-0000-0000-0000-000000000005';
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '2/40/20/10/%', 'Periode 2–3 Nov → HK 2, Call 80/2 = 40');
+update periode_kpi set tgl_selesai = '2026-11-06' where id = '11111111-0000-0000-0000-000000000005';
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos', 'Periode dikembalikan → HK 3, LOLOS');
+commit;
 
 \echo SEMUA UJI LULUS

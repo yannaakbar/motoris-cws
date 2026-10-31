@@ -124,6 +124,7 @@ export async function tambahProdukRokok(input: InputRokok): Promise<HasilAksiPro
       p_urutan: data.urutan,
       p_harga: data.harga,
       p_berlaku_mulai: data.berlaku_mulai,
+      p_prioritas: data.prioritas,
     })
     .single<{ kode: string }>();
   if (error || !produk) return galatDb("tambah rokok", error ?? {});
@@ -207,6 +208,7 @@ export async function editProdukRokok(id: string, input: InputRokok): Promise<Ha
       is_flat: data.is_flat,
       flat_per_motoris: data.flat_per_motoris,
       peran_kpi: peran,
+      prioritas: data.prioritas,
       urutan: data.urutan,
     },
     peran,
