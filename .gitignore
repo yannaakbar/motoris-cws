@@ -42,8 +42,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# dokumen proyek, kode lama, dan template referensi: hanya lokal, tidak di-commit
-/docs/
+# docs/ dilacak; salinan template referensi (besar, punya repo sendiri) hanya lokal.
+# LICENSE-shadcn-admin tetap di-commit untuk atribusi MIT.
+/docs/referensi-ui/shadcn-admin/
 /pageadmin.html
 /pagelogin.html
 /pageuser.html
