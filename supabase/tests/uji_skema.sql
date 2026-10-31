@@ -1463,4 +1463,197 @@ select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '
                                and periode_id = '11111111-0000-0000-0000-000000000005'),
   'Data kembali: Eka LOLOS, target & realisasi Budi di periode Nov tidak aktif');
 
+-- 18. Setting: parameter gaji, aturan insentif, setting umum (0019)
+-- Data: parameter awal (berlaku mulai slip Januari 2025) dipakai slip Sep & Okt 2026 (bagian 4). Hari ini 6 Nov 2026.
+create or replace function pg_temp.slip(p jsonb) returns text language sql as $$
+  select format('%s/%s/%s/%s/%s/%s/%s/%s/%s', p ->> 'gaji_pokok', p ->> 'uang_bensin', p ->> 'uang_makan', p ->> 'tunjangan_tetap',
+                p ->> 'bpjs_tk', p ->> 'bpjs_kes', p ->> 'jaminan', p ->> 'biaya_transfer', p ->> 'diterima');
+$$;
+-- 'kpi:nominal:y/n,...' → jsonb aturan insentif.
+create or replace function pg_temp.aturan(p text) returns jsonb language sql as $$
+  select jsonb_agg(jsonb_build_object('kpi', split_part(x, ':', 1), 'nominal', split_part(x, ':', 2)::numeric,
+                                      'is_penentu', split_part(x, ':', 3) = 'y'))
+  from unnest(string_to_array(p, ',')) x;
+$$;
+create or replace function pg_temp.nilai_gaji(p_dasar bigint, p_tk numeric, p_kes numeric) returns jsonb language sql as $$
+  select jsonb_build_object('gaji_pokok_harian', 82500, 'uang_bensin_harian', 25000, 'uang_makan_harian', 22500,
+    'tunjangan_tetap', 350000, 'dasar_upah_bpjs', p_dasar, 'persen_bpjs_tk', p_tk, 'persen_bpjs_kes', p_kes,
+    'jaminan', 100000, 'biaya_transfer_non_bca', 6500);
+$$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+-- Pratinjau slip: contoh PRD HK 20.
+select pg_temp.cek(pg_temp.slip(public.pratinjau_slip(public.parameter_gaji_untuk_bulan(11, 2026), 20, false))
+                   = '1650000/500000/450000/350000/71081/23694/100000/6500/2748725',
+  'Pratinjau HK 20 non-BCA: 1.650.000 / 500.000 / 450.000; BPJS TK 71.081, Kes 23.694; transfer 6.500; diterima 2.748.725');
+select pg_temp.cek(pg_temp.slip(public.pratinjau_slip(public.parameter_gaji_untuk_bulan(11, 2026), 20, true))
+                   = '1650000/500000/450000/350000/71081/23694/100000/0/2755225',
+  'Pratinjau HK 20 BCA: tanpa biaya transfer, diterima 2.755.225 (= slip seed)');
+select pg_temp.cek(pg_temp.slip(public.pratinjau_slip_nilai(pg_temp.nilai_gaji(2369380, 3, 1), 20, false))
+                   = pg_temp.slip(public.pratinjau_slip(public.parameter_gaji_untuk_bulan(11, 2026), 20, false)),
+  'Pratinjau nilai form = pratinjau baris tersimpan (rumus sama)');
+-- BPJS setengah ke atas: 1% × 250 = 2,5 → 3; 0,99% × 250 = 2,475 → 2; 0,5% × 300 = 1,5 → 2.
+select pg_temp.cek((public.pratinjau_slip_nilai(pg_temp.nilai_gaji(250, 1, 0.99), 0, true) ->> 'bpjs_tk') = '3'
+               and (public.pratinjau_slip_nilai(pg_temp.nilai_gaji(250, 1, 0.99), 0, true) ->> 'bpjs_kes') = '2'
+               and (public.pratinjau_slip_nilai(pg_temp.nilai_gaji(300, 0.5, 0), 0, true) ->> 'bpjs_tk') = '2',
+  'BPJS dibulatkan setengah ke atas (2,5 → 3; 2,475 → 2; 1,5 → 2)');
+select pg_temp.harus_gagal($$select public.pratinjau_slip_nilai(pg_temp.nilai_gaji(250, 1.005, 1), 20, true)$$,
+  '% BPJS Ketenagakerjaan harus 0–100, maksimal 2 desimal', 'Persen 3 desimal ditolak');
+select pg_temp.harus_gagal($$select public.pratinjau_slip_nilai(pg_temp.nilai_gaji(250, 101, 1), 20, true)$$,
+  '% BPJS Ketenagakerjaan harus 0–100%', 'Persen > 100 ditolak');
+select pg_temp.harus_gagal($$select public.pratinjau_slip_nilai(pg_temp.nilai_gaji(250, 1, 1) || '{"jaminan": 100.5}', 20, true)$$,
+  'Jaminan harus bilangan bulat ≥ 0', 'Rupiah desimal ditolak');
+select pg_temp.harus_gagal($$select public.pratinjau_slip(public.parameter_gaji_untuk_bulan(11, 2026), 32, true)$$,
+  'HK aktual harus bilangan bulat 0–31', 'HK aktual 32 ditolak');
+
+-- Parameter yang dipakai slip terkunci; parameter baru tidak boleh berlaku mundur ke bulan yang sudah punya slip.
+select pg_temp.harus_gagal($$update public.parameter_gaji set jaminan = 1 where berlaku_mulai = '2025-01-01'$$,
+  'Sudah dipakai slip, buat baris baru', 'Ubah parameter yang dipakai slip ditolak');
+select pg_temp.harus_gagal($$delete from public.parameter_gaji where berlaku_mulai = '2025-01-01'$$,
+  'Sudah dipakai slip, buat baris baru', 'Hapus parameter yang dipakai slip ditolak');
+select pg_temp.harus_gagal($$insert into public.parameter_gaji (berlaku_mulai, gaji_pokok_harian, uang_bensin_harian, uang_makan_harian,
+    tunjangan_tetap, dasar_upah_bpjs, persen_bpjs_tk, persen_bpjs_kes, jaminan, biaya_transfer_non_bca)
+  values ('2026-10-01', 90000, 25000, 22500, 350000, 2369380, 3, 1, 100000, 6500)$$,
+  '%hanya boleh berlaku mulai slip November 2026 atau sesudahnya%', 'Parameter berlaku mundur ke bulan yang sudah punya slip ditolak');
+insert into parameter_gaji (id, berlaku_mulai, gaji_pokok_harian, uang_bensin_harian, uang_makan_harian,
+  tunjangan_tetap, dasar_upah_bpjs, persen_bpjs_tk, persen_bpjs_kes, jaminan, biaya_transfer_non_bca)
+values ('55555555-0000-0000-0000-000000000001', '2026-12-01', 90000, 25000, 22500, 350000, 2369380, 3, 1, 100000, 6500);
+select pg_temp.cek((select (jumlah_slip, berlaku_slip_ini, bulan, tahun) = (2, true, 1, 2025) from v_parameter_gaji where berlaku_mulai = '2025-01-01')
+               and (select (jumlah_slip, berlaku_slip_ini, bulan, tahun) = (0, false, 12, 2026) from v_parameter_gaji
+                    where id = '55555555-0000-0000-0000-000000000001'),
+  'v_parameter_gaji: baris lama dipakai 2 slip & berlaku slip November; baris "mulai slip Desember 2026" belum berlaku');
+select pg_temp.cek(public.parameter_gaji_untuk_bulan(12, 2026) = '55555555-0000-0000-0000-000000000001'
+               and public.parameter_gaji_untuk_bulan(11, 2026) <> '55555555-0000-0000-0000-000000000001',
+  'Slip Desember 2026 memakai baris baru, slip November masih baris lama');
+update parameter_gaji set gaji_pokok_harian = 85000 where id = '55555555-0000-0000-0000-000000000001';
+select pg_temp.cek((public.pratinjau_slip('55555555-0000-0000-0000-000000000001', 20, true) ->> 'gaji_pokok') = '1700000',
+  'Baris belum dipakai slip boleh diubah (85.000 × 20 = 1.700.000)');
+delete from parameter_gaji where id = '55555555-0000-0000-0000-000000000001';
+select pg_temp.cek((select count(*) from audit_log where tabel = 'parameter_gaji'
+                    and record_id = '55555555-0000-0000-0000-000000000001') = 3,
+  'Tambah, ubah, hapus parameter gaji tercatat di audit');
+commit;
+
+-- Aturan insentif: validasi, aturan periode menimpa default, hitung ulang tidak otomatis (keputusan No. 24e).
+update target_kpi set ec_p1 = 21 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:150000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:n,kopi:0:n,hk:0:n'))$$,
+  'Minimal satu KPI penentu lolos', 'Default tanpa KPI penentu ditolak');
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000005', pg_temp.aturan('ec_p1:150000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:n,kopi:0:n,hk:0:n'))$$,
+  'Minimal satu KPI penentu lolos', 'Aturan periode tanpa KPI penentu ditolak');
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:150000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y'))$$,
+  'Aturan harus berisi 7 KPI%', 'Aturan kurang dari 7 KPI ditolak');
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:150000:n,ec_p1:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'))$$,
+  'Aturan harus berisi 7 KPI%', 'KPI dobel ditolak');
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:150000.5:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'))$$,
+  'Nominal EC P1 harus bilangan bulat ≥ 0', 'Nominal desimal ditolak');
+select pg_temp.cek((public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:150000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'))
+                    ->> 'berubah') = 'false',
+  'Simpan default tanpa perubahan → tidak ada yang ditulis');
+
+-- Aturan khusus Nov: EC P1 ikut penentu → Eka (EC P1 20 < target 21) GUGUR setelah hitung ulang.
+select pg_temp.cek((select r ->> 'penentu_berubah' = 'true'
+                           and r -> 'periode_terdampak' @> '[{"id":"11111111-0000-0000-0000-000000000005"}]'
+                    from public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000005',
+                         pg_temp.aturan('ec_p1:200000:y,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y')) r),
+  'Aturan periode Nov disimpan: penentu berubah, periode Nov perlu dihitung ulang');
+select pg_temp.cek((select count(*) from aturan_insentif where periode_id = '11111111-0000-0000-0000-000000000005') = 7
+               and (select nominal from aturan_insentif where periode_id is null and kpi = 'ec_p1') = 150000,
+  'Aturan periode = 7 baris sendiri; default tidak berubah');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '%/lolos',
+  'Perubahan KPI penentu tidak menghitung ulang otomatis (status masih LOLOS)');
+select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '%/gugur',
+  'Setelah hitung ulang: aturan periode menimpa default → EC P1 20 < 21 → GUGUR');
+select pg_temp.cek((select r ->> 'penentu_berubah' = 'true'
+                    from public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000005') r),
+  'Hapus aturan khusus: penentu berubah');
+select pg_temp.cek(not exists (select 1 from aturan_insentif where periode_id = '11111111-0000-0000-0000-000000000005'),
+  'Hapus aturan khusus → kembali ke default');
+select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') like '%/lolos', 'Kembali ke default (EC P1 bukan penentu) → LOLOS');
+select pg_temp.harus_gagal($$select public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000005')$$,
+  'Periode ini belum punya aturan khusus', 'Hapus aturan khusus yang tidak ada ditolak');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'aturan_insentif') >= 14, 'Perubahan aturan insentif tercatat di audit');
+commit;
+update target_kpi set ec_p1 = 20 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+
+-- Ubah default: periode ditutup (Desember) dibekukan dengan aturan lama dan terkunci.
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai, status)
+values ('11111111-0000-0000-0000-000000000006', 12, 2026, '2026-12-01', '2026-12-31', 'ditutup');
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek((select r ->> 'penentu_berubah' = 'true'
+                           and r -> 'periode_terdampak' @> '[{"id":"11111111-0000-0000-0000-000000000005"}]'
+                           and not r -> 'periode_terdampak' @> '[{"id":"11111111-0000-0000-0000-000000000006"}]'
+                    from public.simpan_aturan_insentif(null,
+                         pg_temp.aturan('ec_p1:160000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:n')) r),
+  'Ubah default (HK bukan penentu): periode terbuka bertarget terdampak, periode ditutup tidak');
+select pg_temp.cek((select count(*) from aturan_insentif where periode_id = '11111111-0000-0000-0000-000000000006') = 7
+               and (select (nominal, is_penentu) = (150000::bigint, false) from aturan_insentif
+                    where periode_id = '11111111-0000-0000-0000-000000000006' and kpi = 'ec_p1')
+               and (select is_penentu from aturan_insentif where periode_id = '11111111-0000-0000-0000-000000000006' and kpi = 'hk'),
+  'Periode ditutup dibekukan dengan default lama (EC P1 150.000, HK penentu)');
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000006', pg_temp.aturan('ec_p1:1:n,ec_p2:1:n,ec_gdp:1:n,omset:1:n,call:0:y,kopi:0:y,hk:0:y'))$$,
+  'Periode Desember 2026 sudah ditutup%', 'Simpan aturan periode ditutup ditolak');
+select pg_temp.harus_gagal($$select public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000006')$$,
+  'Periode Desember 2026 sudah ditutup%', 'Hapus aturan periode ditutup ditolak');
+select pg_temp.harus_gagal($$update public.aturan_insentif set nominal = 1 where periode_id = '11111111-0000-0000-0000-000000000006'$$,
+  'Periode Desember 2026 sudah ditutup%', 'Ubah langsung aturan periode ditutup ditolak');
+select public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:150000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'));
+select pg_temp.cek((select sum(nominal) from aturan_insentif where periode_id is null) = 500000
+               and (select count(*) from aturan_insentif where periode_id = '11111111-0000-0000-0000-000000000006') = 7,
+  'Default dipulihkan (maks 500.000); aturan beku periode ditutup tetap 7 baris');
+commit;
+update periode_kpi set status = 'nonaktif' where id = '11111111-0000-0000-0000-000000000006';
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000006');
+delete from periode_kpi where id = '11111111-0000-0000-0000-000000000006';
+select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos', 'Data kembali: Eka LOLOS');
+commit;
+
+-- Setting umum: produk N+ harus aktif.
+begin;
+update produk set is_active = false where kode = 'RTD';
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$update public.setting_umum set produk_nplus_id = (select id from public.produk where kode = 'RTD') where id = 1$$,
+  'Produk N+ harus produk aktif', 'Produk N+ nonaktif ditolak');
+update setting_umum set nama_pgl = 'PGL Uji', produk_nplus_id = null where id = 1;
+select pg_temp.cek((select nama_pgl = 'PGL Uji' and produk_nplus_id is null from setting_umum), 'Admin boleh ubah setting umum (tanpa N+)');
+rollback;
+
+-- Motoris tidak bisa membaca/menulis setting gaji & aturan insentif, tidak bisa mengubah setting umum.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek((select count(*) from parameter_gaji) = 0 and (select count(*) from v_parameter_gaji) = 0
+               and (select count(*) from aturan_insentif) = 0,
+  'Motoris: parameter gaji & aturan insentif tertutup');
+select pg_temp.harus_gagal($$select public.pratinjau_slip((select id from public.parameter_gaji limit 1), 20, true)$$,
+  'Akses ditolak', 'Motoris tidak bisa pratinjau slip');
+select pg_temp.harus_gagal($$select public.pratinjau_slip_nilai(pg_temp.nilai_gaji(2369380, 3, 1), 20, true)$$,
+  'Akses ditolak', 'Motoris tidak bisa pratinjau nilai gaji');
+select pg_temp.harus_gagal($$select public.simpan_aturan_insentif(null, pg_temp.aturan('ec_p1:9:n,ec_p2:9:n,ec_gdp:9:n,omset:9:n,call:0:y,kopi:0:y,hk:0:y'))$$,
+  'Akses ditolak', 'Motoris tidak bisa simpan aturan insentif');
+select pg_temp.harus_gagal($$select public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000005')$$,
+  'Akses ditolak', 'Motoris tidak bisa hapus aturan insentif');
+select pg_temp.harus_gagal($$insert into public.aturan_insentif (periode_id, kpi, nominal, is_penentu) values ('11111111-0000-0000-0000-000000000005', 'call', 9, true)$$,
+  '%row-level security%', 'Motoris tidak bisa insert aturan insentif langsung');
+select pg_temp.harus_gagal($$insert into public.parameter_gaji (berlaku_mulai, gaji_pokok_harian, uang_bensin_harian, uang_makan_harian,
+    tunjangan_tetap, dasar_upah_bpjs, persen_bpjs_tk, persen_bpjs_kes, jaminan, biaya_transfer_non_bca)
+  values ('2027-01-01', 1, 1, 1, 1, 1, 1, 1, 1, 1)$$,
+  '%row-level security%', 'Motoris tidak bisa insert parameter gaji');
+update setting_umum set nama_pgl = 'Diubah motoris' where id = 1;
+commit;
+select pg_temp.cek((select nama_pgl is distinct from 'Diubah motoris' from setting_umum), 'Motoris tidak bisa ubah setting umum');
+
 \echo SEMUA UJI LULUS
