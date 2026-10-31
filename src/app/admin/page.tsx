@@ -39,11 +39,11 @@ async function muatData() {
     supabase.from("insentif").select("total").eq("status_bayar", "belum").is("dihapus_pada", null).returns<{ total: number }[]>(),
     supabase
       .from("slip_gaji")
-      .select("diterima")
+      .select("diterima, status")
       .eq("tahun", tahun)
       .eq("bulan", bulan)
       .is("dihapus_pada", null)
-      .returns<{ diterima: number }[]>(),
+      .returns<{ diterima: number; status: "draft" | "final" | "dibayar" }[]>(),
   ]);
   for (const h of [tren, motoris, rekapHariIni, insentifLalu, belumBayar, slipBulanIni]) {
     if (h.error) throw new Error(h.error.message);
@@ -51,6 +51,8 @@ async function muatData() {
 
   const sudahRekap = new Set((rekapHariIni.data ?? []).map((r) => r.karyawan_id));
   const daftarMotoris = motoris.data ?? [];
+  // Keputusan No. 26: hanya slip final/dibayar yang dijumlah; draft cukup dihitung jumlahnya.
+  const slip = slipBulanIni.data ?? [];
   return {
     hariIni,
     bulan,
@@ -63,7 +65,8 @@ async function muatData() {
     belumRekap: daftarMotoris.filter((m) => !sudahRekap.has(m.id)),
     insentifLalu: insentifLalu.data,
     belumBayar: belumBayar.data ?? [],
-    slipBulanIni: slipBulanIni.data ?? [],
+    slipBulanIni: slip.filter((s) => s.status !== "draft"),
+    slipDraft: slip.filter((s) => s.status === "draft").length,
   };
 }
 
@@ -79,7 +82,7 @@ export default async function DashboardAdmin() {
       </Alert>
     );
   }
-  const { hariIni, bulan, tahun, aktif, lalu, achievement, tren, motorisAktif, belumRekap, insentifLalu, belumBayar, slipBulanIni } = data;
+  const { hariIni, bulan, tahun, aktif, lalu, achievement, tren, motorisAktif, belumRekap, insentifLalu, belumBayar, slipBulanIni, slipDraft } = data;
   const libur = hariLibur(hariIni);
 
   return (
@@ -118,7 +121,12 @@ export default async function DashboardAdmin() {
           judul="Total gaji bulan ini"
           ikon={Banknote}
           nilai={slipBulanIni.length ? formatRupiah(jumlah(slipBulanIni, (b) => b.diterima)) : null}
-          keterangan={`Slip ${NAMA_BULAN[bulan - 1]} ${tahun}${slipBulanIni.length ? ` · ${slipBulanIni.length} slip` : ""}`}
+          keterangan={
+            <>
+              {`Slip ${NAMA_BULAN[bulan - 1]} ${tahun}${slipBulanIni.length ? ` · ${slipBulanIni.length} slip final/dibayar` : ""}`}
+              {slipDraft > 0 && <span className="block">+{formatBulat(slipDraft)} slip draft belum dihitung</span>}
+            </>
+          }
         />
       </div>
 
