@@ -1088,6 +1088,13 @@ exception when insufficient_privilege then raise notice 'OK  Motoris tidak bisa 
 end $$;
 
 -- 16. Rekap harian & realisasi KPI (0017)
+-- Tanggal "hari ini" dipatok 2026-11-06 (Jumat) agar uji tidak bergantung pada tanggal saat dijalankan
+-- (koreksi admin menolak tanggal yang akan datang; wrapper motoris hanya hari ini). Hanya di DB uji.
+create or replace function public.hari_ini_jakarta()
+returns date language sql stable set search_path = '' as $$
+  select coalesce(nullif(current_setting('uji.hari_ini', true), '')::date, (now() at time zone 'Asia/Jakarta')::date);
+$$;
+set uji.hari_ini = '2026-11-06';
 -- Data: Eka (e1) motoris baru, periode 2–6 Nov 2026, target EC P1 20, EC P2 10, GDP 5, Omset 60, Call 40, Kopi 10, HK 3.
 -- Bon Eka 2–4 Nov: DSP 40, LBD 40, KOP 10, DCK 10. Produk N+ = DCK. Fungsi inti dipanggil langsung (superuser) untuk tanggal tetap.
 create or replace function pg_temp.data_rekap(p_call int, p_ec_p1 int, p_ec_p2 int, p_items text, p_nplus int default 0)
@@ -1282,6 +1289,29 @@ set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.data_rekap(10, 0, 0, ''))$$,
   'Akses ditolak', 'Admin tidak bisa memakai wrapper motoris');
+commit;
+
+-- Wrapper motoris memakai tanggal hari ini (2026-11-06) untuk dirinya sendiri.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.data_rekap(10, 1, 0, 'DSP:1:2'))$$,
+  'Belum ada bon untuk D SUPER%', 'Wrapper motoris: tanggal = hari ini (tanpa bon hari ini → QTY ditolak)');
+select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.data_rekap(0, 0, 0, ''))$$,
+  'Call minimal 1', 'Wrapper motoris: Call 0 ditolak');
+select public.simpan_rekap_harian(pg_temp.data_rekap(12, 3, 1, ''));
+select pg_temp.cek((select call from rekap_harian where tanggal = '2026-11-06') = 12,
+  'Wrapper motoris: rekap tanpa QTY hari ini tersimpan atas nama dirinya');
+select pg_temp.harus_gagal($$select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-05', pg_temp.data_rekap(10, 0, 0, ''), 'Coba-coba')$$,
+  'Akses ditolak', 'Motoris tidak bisa memakai koreksi admin');
+select pg_temp.harus_gagal($$select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000b1')$$,
+  'Akses ditolak', 'Motoris tidak bisa menghitung ulang realisasi orang lain');
+commit;
+-- Bersihkan rekap uji tanggal 6 agar uji berikutnya tidak berubah.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.hapus_rekap((select id from public.rekap_harian where karyawan_id = '00000000-0000-0000-0000-0000000000e1' and tanggal = '2026-11-06' and dihapus_pada is null), 'Bersihkan uji');
 commit;
 
 -- Periode ditutup: rekap, bon, target, realisasi, dan hitung ulang ditolak; boleh dibuka kembali.
