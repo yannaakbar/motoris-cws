@@ -1459,7 +1459,8 @@ commit;
 update target_kpi set dihapus_pada = now()
 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = '00000000-0000-0000-0000-0000000000b1';
 select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos'
-               and not exists (select 1 from realisasi_kpi where karyawan_id = '00000000-0000-0000-0000-0000000000b1'),
-  'Data kembali: Eka LOLOS, target & realisasi Budi tidak aktif');
+               and not exists (select 1 from realisasi_kpi where karyawan_id = '00000000-0000-0000-0000-0000000000b1'
+                               and periode_id = '11111111-0000-0000-0000-000000000005'),
+  'Data kembali: Eka LOLOS, target & realisasi Budi di periode Nov tidak aktif');
 
 \echo SEMUA UJI LULUS
