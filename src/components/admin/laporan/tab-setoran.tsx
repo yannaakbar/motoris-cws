@@ -249,12 +249,9 @@ export function TabSetoran({ tanggal, jenis, info, awal, galatAwal }: Props) {
                 );
               })}
               {data && selisih !== 0 && (
-                <Alert className="border-warning">
-                  <AlertTriangle className="text-warning" />
-                  <AlertDescription>
-                    Σ pecahan ({formatRupiah(data.total_pecahan)}) ≠ Uang Kertas ({formatRupiah(data.uang_kertas)}). Selisih {formatRupiah(selisih)}.
-                  </AlertDescription>
-                </Alert>
+                <p className="text-xs text-muted-foreground">
+                  Info: Σ pecahan {formatRupiah(data.total_pecahan)}, Uang Kertas {formatRupiah(data.uang_kertas)} (selisih {formatRupiah(selisih)}). Tidak ikut tercetak.
+                </p>
               )}
               <Button className="w-full" onClick={cetak} disabled={sedangCetak || memuat || !!galat || !data}>
                 {sedangCetak ? <Loader2 className="animate-spin" /> : <Printer />}
