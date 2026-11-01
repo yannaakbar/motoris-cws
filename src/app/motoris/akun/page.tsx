@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { KeyRound, LogOut } from "lucide-react";
+import { SlipGajiMotoris } from "@/components/motoris/slip-gaji";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -9,6 +10,7 @@ import { PATH_GANTI_PASSWORD } from "@/lib/auth/konstanta";
 import { wajibPeran } from "@/lib/auth/sesi";
 import { createClient } from "@/lib/supabase/server";
 import { inisial } from "@/lib/utils";
+import { KOLOM_SLIP, type BarisSlip } from "@/lib/validasi/slip";
 
 export const metadata: Metadata = { title: "Akun" };
 
@@ -28,13 +30,20 @@ export default async function HalamanAkun() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const { data: profil } = user
-    ? await supabase
-        .from("profiles")
-        .select("id_karyawan, email, jabatan, dso, no_hp")
-        .eq("id", user.id)
-        .maybeSingle<ProfilSingkat>()
-    : { data: null };
+  const [{ data: profil }, { data: slip }] = await Promise.all([
+    user
+      ? supabase.from("profiles").select("id_karyawan, email, jabatan, dso, no_hp").eq("id", user.id).maybeSingle<ProfilSingkat>()
+      : Promise.resolve({ data: null }),
+    // RLS slip_gaji: motoris hanya melihat slip miliknya yang sudah dibayar.
+    supabase
+      .from("v_slip_gaji")
+      .select(KOLOM_SLIP)
+      .eq("status", "dibayar")
+      .order("tahun", { ascending: false })
+      .order("bulan", { ascending: false })
+      .limit(24)
+      .returns<BarisSlip[]>(),
+  ]);
 
   const baris: [string, string | null | undefined][] = [
     ["ID karyawan", profil?.id_karyawan],
@@ -72,6 +81,8 @@ export default async function HalamanAkun() {
           </dl>
         </CardContent>
       </Card>
+
+      <SlipGajiMotoris slip={slip ?? []} />
 
       <div className="space-y-2">
         <Button asChild variant="outline" className="h-12 w-full justify-start gap-3 bg-background">

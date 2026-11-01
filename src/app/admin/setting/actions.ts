@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { wajibPeran } from "@/lib/auth/sesi";
 import { formatPeriode } from "@/lib/format";
-import { galatDb, galatZod } from "@/lib/rekap/galat";
+import { galatDb, galatZod, type HasilAksi } from "@/lib/rekap/galat";
+import { BUCKET_ASET } from "@/lib/slip/konstanta";
 import { createClient } from "@/lib/supabase/server";
 import { galatPerField, type GalatField } from "@/lib/validasi/auth";
 import {
@@ -23,6 +24,7 @@ import {
   type KomponenSlip,
   type PeriodeTerdampak,
 } from "@/lib/validasi/setting";
+import { KOLOM_ASET, LABEL_ASET, cekFileAset, skemaJenisAset } from "@/lib/validasi/slip";
 
 type InfoGalat = { code?: string; message?: string; details?: string | null };
 
@@ -201,4 +203,55 @@ export async function simpanSettingUmum(input: InputSettingUmum): Promise<HasilS
   revalidatePath("/motoris/rekap");
   revalidatePath("/admin/rekap-harian");
   return { ok: true, pesan: "Setting umum tersimpan." };
+}
+
+// ---------- Aset slip (gambar header, footer, tanda tangan) ----------
+
+export async function unggahAsetSlip(formData: FormData): Promise<HasilAksi> {
+  await wajibPeran("admin");
+  const jenis = skemaJenisAset.safeParse(formData.get("jenis"));
+  if (!jenis.success) return galatZod(jenis.error.issues);
+  const file = formData.get("file");
+  if (!(file instanceof File)) return { ok: false, pesan: "Pilih file gambar" };
+  const salah = cekFileAset(file);
+  if (salah) return { ok: false, pesan: salah };
+
+  const kolom = KOLOM_ASET[jenis.data];
+  const supabase = await createClient();
+  const { data: lama, error: galatLama } = await supabase.from("setting_umum").select(kolom).eq("id", 1).maybeSingle<Record<string, string | null>>();
+  if (galatLama) return galatDb("setting", "baca aset slip", galatLama);
+
+  // Nama baru setiap unggah agar pratinjau/PDF tidak memakai cache gambar lama.
+  const path = `${jenis.data}-${Date.now()}.${file.type === "image/png" ? "png" : "jpg"}`;
+  const unggah = await supabase.storage.from(BUCKET_ASET).upload(path, file, { contentType: file.type, upsert: false });
+  if (unggah.error) {
+    console.error("[setting] unggah aset slip gagal", { message: unggah.error.message });
+    return { ok: false, pesan: "Gambar gagal diunggah. Coba lagi." };
+  }
+  const { data, error } = await supabase.from("setting_umum").update({ [kolom]: path }).eq("id", 1).select("id");
+  if (error || !data?.length) {
+    await supabase.storage.from(BUCKET_ASET).remove([path]);
+    return error ? galatDb("setting", "simpan aset slip", error) : { ok: false, pesan: "Setting umum belum ada di database. Hubungi pengembang." };
+  }
+  const pathLama = lama?.[kolom];
+  if (pathLama) await supabase.storage.from(BUCKET_ASET).remove([pathLama]);
+  revalidatePath("/admin/setting");
+  return { ok: true, pesan: `${LABEL_ASET[jenis.data]} tersimpan.` };
+}
+
+export async function hapusAsetSlip(jenisInput: string): Promise<HasilAksi> {
+  await wajibPeran("admin");
+  const jenis = skemaJenisAset.safeParse(jenisInput);
+  if (!jenis.success) return galatZod(jenis.error.issues);
+
+  const kolom = KOLOM_ASET[jenis.data];
+  const supabase = await createClient();
+  const { data: lama, error: galatLama } = await supabase.from("setting_umum").select(kolom).eq("id", 1).maybeSingle<Record<string, string | null>>();
+  if (galatLama) return galatDb("setting", "baca aset slip", galatLama);
+  const { error } = await supabase.from("setting_umum").update({ [kolom]: null }).eq("id", 1);
+  if (error) return galatDb("setting", "hapus aset slip", error);
+  const pathLama = lama?.[kolom];
+  if (pathLama) await supabase.storage.from(BUCKET_ASET).remove([pathLama]);
+  revalidatePath("/admin/setting");
+  return { ok: true, pesan: `${LABEL_ASET[jenis.data]} dihapus.` };
 }

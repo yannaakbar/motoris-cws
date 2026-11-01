@@ -1885,4 +1885,245 @@ select pg_temp.cek((select status_bayar = 'belum' from insentif where periode_id
                     and karyawan_id = '00000000-0000-0000-0000-0000000000e1' and dihapus_pada is null),
   'Motoris tidak bisa mengubah insentif langsung');
 
+-- 20. Slip gaji (0021)
+-- Parameter awal: 82.500 / 25.000 / 22.500 harian, tunjangan 350.000, BPJS 3% & 1% × 2.369.380 (71.081 + 23.694),
+-- jaminan 100.000, transfer non-BCA 6.500. Hari ini 6 Nov 2026.
+-- Fajar (f1): rekap semua Senin–Jumat 16 Sep–15 Okt (22 hari). Gita (f2): sama kecuali 12–15 Okt (18 hari).
+-- Insentif September (periode KPI bulan N-1 slip Oktober): keduanya LOLOS 500.000.
+create or replace function pg_temp.id_slip(p_karyawan uuid, p_bulan int, p_tahun int) returns uuid language sql as $$
+  select id from public.slip_gaji where karyawan_id = p_karyawan and bulan = p_bulan and tahun = p_tahun and dihapus_pada is null;
+$$;
+create or replace function pg_temp.sg(p_karyawan uuid) returns text language sql as $$
+  select format('%s/%s/%s/%s/%s/%s/%s', hk_aktual, hk_target, insentif, total_penerimaan, total_potongan, diterima, status)
+  from public.slip_gaji where karyawan_id = p_karyawan and bulan = 10 and tahun = 2026 and dihapus_pada is null;
+$$;
+create or replace function pg_temp.peringatan(p_karyawan uuid) returns text[] language sql as $$
+  select peringatan from public.v_slip_gaji where karyawan_id = p_karyawan and bulan = 10 and tahun = 2026;
+$$;
+
+insert into auth.users (id, email, raw_app_meta_data) values
+ ('00000000-0000-0000-0000-0000000000f1', 'fajar@cws.test', '{"role":"motoris","nama":"Fajar","id_karyawan":"KRY006"}'),
+ ('00000000-0000-0000-0000-0000000000f2', 'gita@cws.test',  '{"role":"motoris","nama":"Gita","id_karyawan":"KRY007"}');
+-- Rekap dimasukkan langsung tanpa trigger (hanya tanggal yang dibutuhkan slip).
+set session_replication_role = replica;
+insert into rekap_harian (karyawan_id, tanggal, call)
+select k, d::date, 10
+from unnest(array['00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f2']::uuid[]) k,
+     generate_series('2026-09-16'::date, '2026-10-15'::date, interval '1 day') d
+where extract(isodow from d) < 6
+  and not (k = '00000000-0000-0000-0000-0000000000f2' and d >= '2026-10-12');
+set session_replication_role = origin;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai)
+values ('11111111-0000-0000-0000-000000000008', 9, 2026, '2026-09-01', '2026-09-30');
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk) values
+ ('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f1', 20, 10, 5, 60, 40, 30, 20),
+ ('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f2', 20, 10, 5, 60, 40, 30, 20);
+select public.override_realisasi('11111111-0000-0000-0000-000000000008', k,
+  '{"ec_p1":22,"ec_p2":11,"ec_gdp":5,"omset":60,"call":45,"kopi":32,"hk_aktual":20}', 'Data lapangan September')
+from unnest(array['00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f2']::uuid[]) k;
+select public.generate_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f1');
+
+-- Periode gaji default (keputusan No. 12, 13).
+select pg_temp.cek((select (r ->> 'tgl_mulai', r ->> 'tgl_selesai', r ->> 'tanggal_bayar', (r ->> 'hk_target')::int)
+                           = ('2026-09-16', '2026-10-15', '2026-10-30', 22)
+                    from public.info_periode_gaji(10, 2026) r),
+  'Periode gaji Oktober 2026 = 16 Sep–15 Okt, bayar 30 Okt, HK target 22');
+select pg_temp.cek((select (r ->> 'tgl_mulai', r ->> 'tgl_selesai', r ->> 'tanggal_bayar', r ->> 'tersimpan')
+                           = ('2028-01-16', '2028-02-15', '2028-02-28', 'false')
+                    from public.info_periode_gaji(2, 2028) r)
+               and (select r ->> 'tgl_mulai' = '2026-12-16' from public.info_periode_gaji(1, 2027) r),
+  'Februari 2028 (kabisat) dibayar 28 Feb; slip Januari mulai 16 Desember tahun lalu');
+
+-- Generate & contoh hitung.
+select pg_temp.cek((select r = '{"dibuat":1,"dilewati":0,"peringatan":[]}'::jsonb
+                    from public.generate_slip(10, 2026, '00000000-0000-0000-0000-0000000000f1') r),
+  'Generate slip Oktober Fajar: 1 dibuat, tanpa peringatan');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f1') = '22/22/500000/3710000/201275/3508725/draft',
+  'HK 22 + insentif 500.000, bukan BCA: penerimaan 3.710.000, potongan 201.275, diterima 3.508.725');
+select pg_temp.cek((select (nomor_slip, parameter_gaji_id, periode_gaji_id, insentif_id)
+                           = ('SLIP/2026/OKT/002', public.parameter_gaji_untuk_bulan(10, 2026),
+                              (select id from periode_gaji where bulan = 10 and tahun = 2026),
+                              pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f1'))
+                    from v_slip_gaji where karyawan_id = '00000000-0000-0000-0000-0000000000f1'),
+  'Nomor SLIP/2026/OKT/002 (001 = slip Budi), parameter No. 16, periode gaji, insentif September');
+select pg_temp.cek((select r = '{"dibuat":0,"dilewati":1,"peringatan":[]}'::jsonb
+                    from public.generate_slip(10, 2026, '00000000-0000-0000-0000-0000000000f1') r),
+  'Generate kedua kali dilewati');
+update profiles set bank = 'BCA' where id = '00000000-0000-0000-0000-0000000000f1';
+select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026), null, null, 0);
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f1') = '22/22/500000/3710000/194775/3515225/draft',
+  'Bank BCA + ubah draft → hitung ulang: tanpa biaya transfer, diterima 3.515.225');
+
+select pg_temp.cek((select r = '{"dibuat":1,"dilewati":0,"peringatan":["Gita: Insentif September 2026 belum digenerate"]}'::jsonb
+                    from public.generate_slip(10, 2026, '00000000-0000-0000-0000-0000000000f2') r),
+  'Generate Gita: peringatan insentif belum digenerate');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '18/22/0/2690000/201275/2488725/draft',
+  'HK 18 tanpa insentif: diterima 2.488.725');
+select pg_temp.harus_gagal($$select public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026),
+                                                              pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026)])$$,
+  'Insentif September 2026 Gita belum digenerate', 'Final ditolak: ada realisasi bulan lalu tapi insentif belum digenerate');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f1') like '%/draft', 'Final semua-atau-tidak: Fajar tetap draft');
+
+-- Insentif dibayar terpisah (menu Insentif) → masuk slip 0 + peringatan; batal bayar → masuk lagi.
+select public.generate_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f2');
+select public.tandai_insentif_dibayar(array[pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f2')], '2026-10-20');
+select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), null, null, 0);
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '18/22/0/2690000/201275/2488725/draft'
+               and pg_temp.peringatan('00000000-0000-0000-0000-0000000000f2')
+                   = array['Insentif September 2026 sudah dibayar terpisah tanggal 20 Oktober 2026'],
+  'Insentif dibayar terpisah → insentif slip 0 + peringatan tanggal bayar');
+select public.batal_dibayar(pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f2'), 'Salah tandai');
+select pg_temp.cek(pg_temp.peringatan('00000000-0000-0000-0000-0000000000f2')
+                   = array['Nilai insentif berubah; angka diperbarui saat disimpan ulang atau difinalkan'],
+  'Batal bayar di menu Insentif → slip draft ditandai insentif berubah');
+select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), null, null, 0);
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '18/22/500000/3190000/201275/2988725/draft'
+               and pg_temp.peringatan('00000000-0000-0000-0000-0000000000f2') = '{}',
+  'Ubah draft memasukkan 500.000 lagi');
+
+-- HK manual + PPh 21.
+select pg_temp.harus_gagal($$select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), null, 32, 0)$$,
+  'HK aktual harus bilangan bulat 0–31', 'HK aktual 32 ditolak');
+select pg_temp.harus_gagal($$select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), null, null, -1)$$,
+  'PPh 21 harus bilangan bulat ≥ 0', 'PPh 21 negatif ditolak');
+select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), null, 20, 50000);
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '20/22/500000/3450000/251275/3198725/draft'
+               and (select hk_aktual_manual and not hk_target_manual from slip_gaji
+                    where id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026))
+               and 'HK diubah manual, periode gaji berubah — periksa' = any (pg_temp.peringatan('00000000-0000-0000-0000-0000000000f2')),
+  'HK aktual manual 20 + PPh 21 50.000: diterima 3.198.725, penanda manual + peringatan');
+
+-- Ubah periode gaji → slip draft dihitung ulang; HK manual dipertahankan.
+select pg_temp.cek((select r -> 'jumlah' = '{"draft":3,"final":0,"dibayar":0,"hk_manual":1}'::jsonb
+                    from public.info_periode_gaji(10, 2026) r),
+  'Info periode: 3 slip draft (Budi, Fajar, Gita), 1 ber-HK manual');
+select pg_temp.cek((select r - 'id' = '{"dihitung_ulang":3,"hk_manual":1}'::jsonb
+                    from public.simpan_periode_gaji(10, 2026, '2026-09-16', '2026-10-14', '2026-10-30') r),
+  'Selesai 14 Okt: 3 draft dihitung ulang, 1 ber-HK manual');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f1') = '21/21/500000/3580000/194775/3385225/draft'
+               and pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '20/21/500000/3450000/251275/3198725/draft'
+               and 'HK diubah manual, periode gaji berubah — periksa' = any (pg_temp.peringatan('00000000-0000-0000-0000-0000000000f2'))
+               and (select count(*) from audit_log where tabel = 'periode_gaji' and aksi = 'UPDATE') = 1,
+  'HK aktual & target otomatis ikut periode (21); HK aktual manual tetap 20 + peringatan; perubahan diaudit');
+select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), null, null, 50000);
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '18/21/500000/3190000/251275/2938725/draft'
+               and pg_temp.peringatan('00000000-0000-0000-0000-0000000000f2') = '{}',
+  'Kembalikan ke otomatis → HK aktual mengikuti rekap (18), peringatan hilang');
+select public.simpan_periode_gaji(10, 2026, '2026-09-16', '2026-10-15', '2026-10-30');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f1') = '22/22/500000/3710000/194775/3515225/draft'
+               and (select not hk_target_manual from periode_gaji where bulan = 10 and tahun = 2026),
+  'Periode dipulihkan → Fajar kembali 22/22');
+select pg_temp.harus_gagal($$select public.simpan_periode_gaji(10, 2026, '2026-09-10', '2026-10-15', '2026-10-30')$$,
+  'Rentang tanggal bertumpuk dengan periode gaji bulan lain', 'Rentang periode gaji bertumpuk ditolak');
+
+-- Final mengambil ulang insentif; insentif kedaluwarsa ditolak.
+select public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000008',
+  pg_temp.aturan('ec_p1:175000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'));
+select pg_temp.harus_gagal($$select public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026)])$$,
+  'Insentif September 2026 Fajar kedaluwarsa, generate ulang dulu', 'Final ditolak bila insentif kedaluwarsa');
+select pg_temp.cek((select r ->> 'ditimpa' = '2' from public.generate_insentif('11111111-0000-0000-0000-000000000008', null, true) r),
+  'Generate ulang insentif September (slip masih draft): 2 ditimpa');
+select pg_temp.cek(public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026),
+                                              pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026)]) = 2, 'Finalkan 2 slip');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f1') = '22/22/525000/3735000/194775/3540225/final'
+               and pg_temp.sg('00000000-0000-0000-0000-0000000000f2') = '18/22/525000/3215000/251275/2963725/final'
+               and (select bool_and(final_pada is not null) from slip_gaji where bulan = 10 and tahun = 2026 and status = 'final'),
+  'Final mengambil ulang insentif yang di-generate ulang (525.000)');
+select pg_temp.harus_gagal($$select public.simpan_periode_gaji(10, 2026, '2026-09-16', '2026-10-15', '2026-10-29')$$,
+  'Sudah ada slip final/dibayar Oktober 2026%', 'Ubah periode gaji ditolak bila ada slip final');
+select pg_temp.harus_gagal($$select public.ubah_slip_draft(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026), null, null, 0)$$,
+  'Hanya slip draft yang bisa diubah', 'Slip final tidak bisa diubah');
+select pg_temp.harus_gagal($$select public.hapus_slip(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), 'Salah')$$,
+  'Hanya slip draft yang bisa dihapus', 'Slip final tidak bisa dihapus');
+select pg_temp.harus_gagal($$select public.batal_final(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), ' ')$$,
+  'Alasan wajib diisi%', 'Batal final tanpa alasan ditolak');
+select public.batal_final(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026), 'Koreksi PPh');
+select pg_temp.cek(pg_temp.sg('00000000-0000-0000-0000-0000000000f2') like '%/draft'
+               and (select count(*) from audit_log where tabel = 'slip_gaji' and alasan = 'Koreksi PPh'
+                    and record_id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026)::text) = 1,
+  'Batal final → draft, audit beralasan');
+select public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026)]);
+
+-- Dibayar: insentif ikut ditandai; menu Insentif menolak ubah insentif yang dipakai slip final/dibayar.
+select pg_temp.harus_gagal($$select public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026)], '2026-11-07')$$,
+  '%di masa depan%', 'Tanggal bayar slip masa depan ditolak');
+select pg_temp.harus_gagal($$select public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000b1', 10, 2026)])$$,
+  'Slip Budi Oktober 2026 harus final sebelum ditandai dibayar', 'Slip draft tidak bisa ditandai dibayar');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f2')], '2026-10-31')$$,
+  'Insentif Gita September 2026 dipakai slip gaji Oktober 2026 (final); ubah lewat slip', 'Menu Insentif menolak tandai dibayar insentif yang dipakai slip final');
+select pg_temp.cek(public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026)]) = 1,
+  'Tandai dibayar (tanggal default periode gaji)');
+select pg_temp.cek((select (status, dibayar_pada) = ('dibayar'::status_slip, '2026-10-30'::date) from slip_gaji
+                    where id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026))
+               and (select (status_bayar, dibayar_pada, dibayar_lewat_slip_id)
+                           = ('sudah'::status_bayar, '2026-10-30'::date, pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026))
+                    from insentif where id = pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f1')),
+  'Slip dibayar 30 Okt; insentif terkait sudah dibayar lewat slip ini, tanggal sama');
+select pg_temp.harus_gagal($$select public.batal_dibayar(pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f1'), 'Koreksi')$$,
+  'Insentif sudah dipakai slip gaji Oktober 2026 (dibayar); ubah slip dulu', 'Menu Insentif menolak batal bayar insentif yang dipakai slip');
+select public.batal_slip_dibayar(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026), 'Transfer gagal');
+select pg_temp.cek((select (status, dibayar_pada) = ('final'::status_slip, null::date) from slip_gaji
+                    where id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026))
+               and (select (status_bayar, dibayar_pada, dibayar_lewat_slip_id) = ('belum'::status_bayar, null::date, null::uuid)
+                    from insentif where id = pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000f1')),
+  'Batal dibayar → slip final, insentif kembali belum');
+select pg_temp.cek(public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026),
+                                                    pg_temp.id_slip('00000000-0000-0000-0000-0000000000f2', 10, 2026)], '2026-10-31') = 2,
+  'Tandai dibayar 2 slip sekaligus tanggal 31 Okt');
+select pg_temp.cek((select count(*) from insentif where periode_id = '11111111-0000-0000-0000-000000000008'
+                    and status_bayar = 'sudah' and dibayar_pada = '2026-10-31' and dibayar_lewat_slip_id is not null) = 2,
+  'Kedua insentif ikut sudah dibayar lewat slip, tanggal 31 Okt');
+select pg_temp.harus_gagal($$select public.simpan_pdf_slip(pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 10, 2026), 'x/y.pdf')$$,
+  'Path PDF tidak sesuai', 'Path PDF harus <karyawan_id>/<slip_id>.pdf');
+
+-- Hapus draft: soft delete; nomor tidak dipakai ulang.
+select public.hapus_slip(pg_temp.id_slip('00000000-0000-0000-0000-0000000000b1', 10, 2026), 'Salah generate');
+select pg_temp.cek((select r ->> 'dibuat' = '1' from public.generate_slip(10, 2026, '00000000-0000-0000-0000-0000000000b1') r)
+               and (select nomor_slip = 'SLIP/2026/OKT/004' from v_slip_gaji where karyawan_id = '00000000-0000-0000-0000-0000000000b1'
+                    and bulan = 10 and tahun = 2026)
+               and (select count(*) from slip_gaji where karyawan_id = '00000000-0000-0000-0000-0000000000b1' and bulan = 10
+                    and tahun = 2026 and dihapus_pada is not null) = 1,
+  'Hapus draft = soft delete; slip pengganti bernomor 004 (nomor lama tidak dipakai ulang)');
+
+-- Parameter gaji (keputusan No. 16, 27).
+select pg_temp.harus_gagal($$select public.generate_slip(12, 2024, '00000000-0000-0000-0000-0000000000f1')$$,
+  'Parameter gaji untuk slip Desember 2024 belum ada%', 'Generate tanpa parameter gaji ditolak');
+insert into parameter_gaji (id, berlaku_mulai, gaji_pokok_harian, uang_bensin_harian, uang_makan_harian,
+  tunjangan_tetap, dasar_upah_bpjs, persen_bpjs_tk, persen_bpjs_kes, jaminan, biaya_transfer_non_bca)
+values ('55555555-0000-0000-0000-000000000002', '2027-01-01', 90000, 25000, 22500, 350000, 2369380, 3, 1, 100000, 6500);
+select public.generate_slip(1, 2027, '00000000-0000-0000-0000-0000000000f1');
+select pg_temp.cek((select (parameter_gaji_id, hk_aktual, hk_target, diterima)
+                           = ('55555555-0000-0000-0000-000000000002'::uuid, 0, public.hitung_hari_kerja('2026-12-16', '2027-01-15'), 350000 - 194775)
+                    from slip_gaji where id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 1, 2027)),
+  'Slip Januari 2027 memakai parameter "mulai slip Januari 2027"; tanpa rekap → hanya tunjangan');
+select pg_temp.harus_gagal($$update public.parameter_gaji set jaminan = 1 where id = '55555555-0000-0000-0000-000000000002'$$,
+  'Sudah dipakai slip, buat baris baru', 'Parameter yang dipakai slip tidak bisa diubah (No. 27)');
+commit;
+
+-- Motoris: hanya slip miliknya yang dibayar; tidak bisa menulis.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000f1';
+select pg_temp.cek((select count(*) from slip_gaji) = 1
+               and (select (nomor_slip, diterima, peringatan is null) = ('SLIP/2026/OKT/002', 3540225::bigint, true) from v_slip_gaji)
+               and (select count(*) from periode_gaji) > 0,
+  'Motoris: hanya slip dibayar miliknya (draft Januari tersembunyi), tanpa peringatan; periode gaji terbaca');
+select pg_temp.harus_gagal($$select public.generate_slip(10, 2026)$$, 'Akses ditolak', 'Motoris tidak bisa generate slip');
+select pg_temp.harus_gagal($$select public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000f1', 1, 2027)])$$,
+  'Akses ditolak', 'Motoris tidak bisa tandai slip dibayar');
+select pg_temp.harus_gagal($$select public.info_periode_gaji(10, 2026)$$, 'Akses ditolak', 'Motoris tidak bisa membaca info periode gaji admin');
+update slip_gaji set pph21 = 0 where karyawan_id = '00000000-0000-0000-0000-0000000000f1';
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000f2';
+select pg_temp.cek((select count(*) from v_slip_gaji) = 1
+               and (select bool_and(karyawan_id = '00000000-0000-0000-0000-0000000000f2') from slip_gaji),
+  'Motoris lain hanya melihat slip miliknya');
+commit;
+
 \echo SEMUA UJI LULUS
