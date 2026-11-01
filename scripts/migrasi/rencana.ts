@@ -2,7 +2,7 @@
 // Relasi final selalu lewat uuid: nama → id_karyawan → profiles.id, kolom produk → produk.kode → produk.id.
 import type { Client } from "pg";
 import type { DataSheet, InsentifCsv, KaryawanCsv, PenjualanCsv, SlipCsv, TargetCsv } from "./baca.ts";
-import { ALIAS_KOLOM_PRODUK, BANK_VALID, DOMAIN_EMAIL_PENGGANTI, LEWATI_ID_KARYAWAN, PANJANG_REK, PERIODE_TAMBAHAN } from "./config.ts";
+import { ALIAS_KOLOM_PRODUK, BANK_VALID, DOMAIN_EMAIL_PENGGANTI, LEWATI_ID_KARYAWAN, PANJANG_REK, PERIODE_TAMBAHAN, STATUS_KARYAWAN } from "./config.ts";
 import { hariIso, labelPeriode } from "./format.ts";
 
 export type Detail = {
@@ -133,9 +133,14 @@ export async function susunRencana(db: Client, data: DataSheet, hariIni: string)
     }
     if (k.no_hp && k.no_hp !== k.no_hp_asli.replace(/\D/g, "")) catatan.push("No_HP diberi awalan 0");
     if (k.no_rek && k.no_rek !== k.no_rek_asli) catatan.push("No_Rek: pemisah dibuang");
+    const status = STATUS_KARYAWAN[k.id_karyawan] ?? k.status;
+    if (status !== k.status) {
+      catatan.push(`Status ${status} dari admin (sheet: ${k.status})${status === "nonaktif" ? "; akun di-banned, tanpa password" : ""}`);
+      catat("status_karyawan", "Karyawan", k.baris, k.id_karyawan, `Status sheet ${k.status} ditimpa admin → ${status}`);
+    }
     tambahKaryawan({
       id_karyawan: k.id_karyawan, nama: k.nama, email: k.email, dso: k.dso, jabatan: k.jabatan, no_hp: k.no_hp,
-      tanggal_masuk: k.tanggal_masuk, status: k.status, bank, no_rek: k.no_rek, pengganti: false,
+      tanggal_masuk: k.tanggal_masuk, status, bank, no_rek: k.no_rek, pengganti: false,
     }, catatan);
   }
   for (const [id, nama] of namaPerId) {

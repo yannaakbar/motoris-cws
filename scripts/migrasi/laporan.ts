@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Client } from "pg";
 import type { DataSheet } from "./baca.ts";
+import { ALASAN_OVERRIDE_STATUS } from "./config.ts";
 import { tulisCsv } from "./csv.ts";
 import { bulatSetengahAtas, labelPeriode, samarkanDigit, samarkanEmail } from "./format.ts";
 import type { Rencana } from "./rencana.ts";
@@ -12,7 +13,7 @@ const rp = (n: number) => n.toLocaleString("id-ID");
 const kp = (b: number, t: number) => `${t}-${String(b).padStart(2, "0")}`;
 const desimal = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ","));
 
-type BarisRealisasi = { id_karyawan: string; ec_p1: number; ec_p2: number; ec_gdp: number; omset: number; call: number; kopi: number; hk_aktual: number; status_kpi: string; is_override: boolean; bulan: number; tahun: number };
+type BarisRealisasi = { id_karyawan: string; ec_p1: number; ec_p2: number; ec_gdp: number; omset: number; call: number; kopi: number; hk_aktual: number; status_kpi: string; is_override: boolean; alasan: string | null; bulan: number; tahun: number };
 
 export type Banding = {
   perBulan: { bulan: string; dibaca: number; rekap: number; qtySheet: number; qtySistem: number; nominalSheet: number; nominalSistem: number; tunaiSheet: number; tunaiSistem: number }[];
@@ -58,7 +59,7 @@ export async function kumpulkanBanding(db: Client, data: DataSheet, r: Rencana, 
 
   // Realisasi: sheet (2 desimal dari Insentif Real_* bila ada) vs sistem baru (bilangan bulat, No. 18).
   const z = await db.query<BarisRealisasi & { karyawan_id: string }>(
-    `select z.karyawan_id, z.ec_p1, z.ec_p2, z.ec_gdp, z.omset, z.call, z.kopi, z.hk_aktual, z.status_kpi::text, z.is_override, k.bulan, k.tahun
+    `select z.karyawan_id, z.ec_p1, z.ec_p2, z.ec_gdp, z.omset, z.call, z.kopi, z.hk_aktual, z.status_kpi::text, z.is_override, z.alasan, k.bulan, k.tahun
      from public.realisasi_kpi z join public.periode_kpi k on k.id = z.periode_id where z.periode_id = any($1::uuid[])`,
     [[...h.periodeId.values()]]);
   const sisReal = new Map(z.rows.map((x) => [`${idPerUser.get(x.karyawan_id)}|${kp(x.bulan, x.tahun)}`, x]));
@@ -91,7 +92,7 @@ export async function kumpulkanBanding(db: Client, data: DataSheet, r: Rencana, 
     if (s.status && s.status !== y.status_kpi) { selisih.push(`status ${statusSheet}→${y.status_kpi}`); if (penyebab.size === 0) penyebab.add("lainnya"); }
     hasil.push({
       periode: labelPeriode(s.bulan, s.tahun), id_karyawan: s.id_karyawan, nama: nama.get(s.id_karyawan) ?? s.nama,
-      sumber: y.is_override ? "override (tanpa rekap)" : "hitung ulang", hk: `${s.hk} / ${y.hk_aktual}`,
+      sumber: !y.is_override ? "hitung ulang" : y.alasan === ALASAN_OVERRIDE_STATUS ? "override (status sheet)" : "override (tanpa rekap)", hk: `${s.hk} / ${y.hk_aktual}`,
       status: `${statusSheet} / ${y.status_kpi}`, selisih: selisih.join("; ") || "sama",
       penyebab: [...penyebab].join(", ") || "-",
     });
@@ -199,6 +200,12 @@ export function tulisLaporan(dir: string, mode: string, data: DataSheet, r: Renc
       h.override.length ? h.override.map((x) => `${x.periode} ${x.id_karyawan}`).join(", ") : "_(tidak ada)_", ``);
     L.push(`### Punya target tetapi tanpa rekap & tanpa realisasi sheet (HK 0) — ${h.tanpaRealisasi.length}`, ``,
       h.tanpaRealisasi.length ? h.tanpaRealisasi.map((x) => `${x.periode} ${x.id_karyawan}`).join(", ") : "_(tidak ada)_", ``);
+    L.push(`### Override mengikuti realisasi sheet yang sudah dibayar (periode ditutup, status hitung ulang ≠ sheet) — ${h.overrideStatus.length}`, ``,
+      `Alasan: "${ALASAN_OVERRIDE_STATUS}". Status setelah override tetap dihitung dari nilai terhadap target (keputusan No. 24b); baris bertanda ⚠ statusnya masih berbeda dengan sheet.`, ``,
+      tabel(["Periode", "ID", "Nama", "Status sheet", "Status hitung ulang", "Status setelah override"], h.overrideStatus.map((x) => [
+        x.periode, x.id_karyawan, r.karyawan.find((k) => k.id_karyawan === x.id_karyawan)?.nama ?? "", x.status_sheet, x.status_hitung,
+        x.status_akhir === x.status_sheet ? x.status_akhir : `⚠ ${x.status_akhir}`,
+      ])), ``);
   }
 
   L.push(`## 12. Insentif & slip (arsip apa adanya)`, ``);

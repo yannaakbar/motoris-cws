@@ -3,7 +3,7 @@
 // (hitung_ulang_realisasi, override_realisasi) dan audit_log mencatat pelaku.
 import type { Client } from "pg";
 import type { RealisasiCsv } from "./baca.ts";
-import { ALASAN, ALASAN_OVERRIDE } from "./config.ts";
+import { ALASAN, ALASAN_OVERRIDE, ALASAN_OVERRIDE_STATUS } from "./config.ts";
 import { bulatSetengahAtas, labelPeriode } from "./format.ts";
 import type { Rencana } from "./rencana.ts";
 
@@ -11,6 +11,8 @@ export type HasilTulis = {
   periodeId: Map<string, string>;
   jumlah: Record<string, number>;
   override: { id_karyawan: string; periode: string }[];
+  /** Override karena status hitung ulang ≠ sheet (periode ditutup); status_akhir = status setelah override (dihitung dari nilai, keputusan No. 24b). */
+  overrideStatus: { id_karyawan: string; periode: string; status_sheet: string; status_hitung: string; status_akhir: string }[];
   tanpaRealisasi: { id_karyawan: string; periode: string }[];
   auditBaru: number;
 };
@@ -131,7 +133,8 @@ export async function tulisSemua(db: Client, r: Rencana, userId: Map<string, str
     [it.map((x) => x.k), it.map((x) => x.t), it.map((x) => x.produk_id), it.map((x) => x.ec), it.map((x) => x.qty)]);
   jumlah.rekap_harian_item = item.rowCount ?? 0;
 
-  // 6. Hitung ulang realisasi semua periode, lalu override (keputusan D) untuk pasangan tanpa rekap.
+  // 6. Hitung ulang realisasi semua periode, lalu override (keputusan D) untuk pasangan tanpa rekap dan,
+  //    di periode yang ditutup, pasangan yang statusnya berbeda dengan sheet. Periode terbaru tidak pernah di-override.
   for (const id of periodeId.values()) await db.query("select public.hitung_ulang_realisasi($1)", [id]);
   const override: HasilTulis["override"] = [];
   const adaRekap = new Set<string>();
@@ -140,16 +143,35 @@ export async function tulisSemua(db: Client, r: Rencana, userId: Map<string, str
     if (p) adaRekap.add(`${x.id_karyawan}|${kp(p.bulan, p.tahun)}`);
   }
   const kenal = new Set(r.karyawan.map((k) => k.id_karyawan));
-  for (const s of realisasiCsv) {
-    const pid = periodeId.get(kp(s.bulan, s.tahun));
-    if (!pid || !kenal.has(s.id_karyawan) || adaRekap.has(`${s.id_karyawan}|${kp(s.bulan, s.tahun)}`)) continue;
+  const kunciTerbaru = kp(r.periodeTerbaru.bulan, r.periodeTerbaru.tahun);
+  const overrideStatus: HasilTulis["overrideStatus"] = [];
+  const statusSekarang = async (pid: string, k: string) =>
+    (await db.query<{ s: string }>("select status_kpi::text as s from public.realisasi_kpi where periode_id = $1 and karyawan_id = $2",
+      [pid, idK(k)])).rows[0]?.s ?? null;
+  const timpaDenganSheet = async (pid: string, s: RealisasiCsv, alasan: string) => {
     const nilai = {
       ec_p1: bulatSetengahAtas(s.ec_p1), ec_p2: bulatSetengahAtas(s.ec_p2), ec_gdp: bulatSetengahAtas(s.ec_gdp),
       omset: bulatSetengahAtas(s.omset), call: bulatSetengahAtas(s.call), kopi: bulatSetengahAtas(s.kopi), hk_aktual: s.hk,
     };
-    await db.query("select public.override_realisasi($1, $2, $3::jsonb, $4)", [pid, idK(s.id_karyawan), JSON.stringify(nilai), ALASAN_OVERRIDE]);
+    await db.query("select public.override_realisasi($1, $2, $3::jsonb, $4)", [pid, idK(s.id_karyawan), JSON.stringify(nilai), alasan]);
     await db.query("select set_config('app.alasan', $1, true)", [ALASAN]); // override_realisasi mengganti app.alasan
-    override.push({ id_karyawan: s.id_karyawan, periode: labelPeriode(s.bulan, s.tahun) });
+  };
+  for (const s of realisasiCsv) {
+    const kunci = kp(s.bulan, s.tahun);
+    const pid = periodeId.get(kunci);
+    if (!pid || !kenal.has(s.id_karyawan) || kunci === kunciTerbaru) continue;
+    if (!adaRekap.has(`${s.id_karyawan}|${kunci}`)) {
+      await timpaDenganSheet(pid, s, ALASAN_OVERRIDE);
+      override.push({ id_karyawan: s.id_karyawan, periode: labelPeriode(s.bulan, s.tahun) });
+      continue;
+    }
+    const hitung = await statusSekarang(pid, s.id_karyawan);
+    if (!s.status || !hitung || hitung === s.status) continue;
+    await timpaDenganSheet(pid, s, ALASAN_OVERRIDE_STATUS);
+    overrideStatus.push({
+      id_karyawan: s.id_karyawan, periode: labelPeriode(s.bulan, s.tahun), status_sheet: s.status, status_hitung: hitung,
+      status_akhir: (await statusSekarang(pid, s.id_karyawan)) ?? "-",
+    });
   }
   const tanpa = await db.query<{ id_karyawan: string; bulan: number; tahun: number }>(
     `select p.id_karyawan, k.bulan, k.tahun from public.realisasi_kpi z
@@ -230,7 +252,7 @@ export async function tulisSemua(db: Client, r: Rencana, userId: Map<string, str
 
   const audit1 = Number((await db.query("select count(*) as n from public.audit_log")).rows[0].n);
   return {
-    periodeId, jumlah, override,
+    periodeId, jumlah, override, overrideStatus,
     tanpaRealisasi: tanpa.rows.map((x) => ({ id_karyawan: x.id_karyawan, periode: labelPeriode(x.bulan, x.tahun) })),
     auditBaru: audit1 - audit0,
   };

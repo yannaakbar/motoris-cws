@@ -2,9 +2,13 @@
 
 export const ALASAN = "Migrasi data v1.3";
 export const ALASAN_OVERRIDE = "Migrasi v1.3 – rekap tidak tersedia";
+export const ALASAN_OVERRIDE_STATUS = "Migrasi v1.3 – mengikuti realisasi sheet yang sudah dibayar";
 
 /** B. Akun uji lama: semua barisnya dilewati dan dilaporkan sebagai ditolak. */
 export const LEWATI_ID_KARYAWAN = new Set(["MTR011"]);
+
+/** Status karyawan dari admin yang menimpa kolom Status Karyawan.csv (nonaktif = akun di-banned, tanpa password). */
+export const STATUS_KARYAWAN: Record<string, "aktif" | "nonaktif"> = { MTR006: "nonaktif" };
 
 /** A. Karyawan yang tidak ada di Karyawan.csv: profil nonaktif, email pengganti, akun Auth di-banned. */
 export const DOMAIN_EMAIL_PENGGANTI = "migrasi.invalid";
