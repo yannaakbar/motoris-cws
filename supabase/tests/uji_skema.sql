@@ -1656,4 +1656,233 @@ update setting_umum set nama_pgl = 'Diubah motoris' where id = 1;
 commit;
 select pg_temp.cek((select nama_pgl is distinct from 'Diubah motoris' from setting_umum), 'Motoris tidak bisa ubah setting umum');
 
+-- 19. Insentif (0020)
+-- Aturan default: EC P1 150.000, EC P2 100.000, EC GDP 100.000, Omset 150.000, Call/Kopi/HK 0; penentu Call, Kopi, HK.
+-- Agustus 2026 (sudah selesai): target 20/10/5/60/40/30/20 (EC P1/EC P2/GDP/Omset/Call/Kopi/HK).
+--   Budi override 22/11/5/60/45/32/20 → LOLOS; Cici sama tetapi Call 38 → GUGUR; Eka target Call 0 → target_tidak_ada.
+create or replace function pg_temp.insentif(p_periode uuid, p_karyawan uuid) returns text language sql as $$
+  select format('%s/%s/%s/%s/%s/%s/%s/%s/%s', status_kpi, insentif_ec_p1, insentif_ec_p2, insentif_ec_gdp,
+                insentif_omset, insentif_call, insentif_kopi, insentif_hk, total)
+  from public.insentif where periode_id = p_periode and karyawan_id = p_karyawan and dihapus_pada is null;
+$$;
+create or replace function pg_temp.id_insentif(p_periode uuid, p_karyawan uuid) returns uuid language sql as $$
+  select id from public.insentif where periode_id = p_periode and karyawan_id = p_karyawan and dihapus_pada is null;
+$$;
+create or replace function pg_temp.kedaluwarsa(p_periode uuid, p_karyawan uuid) returns boolean language sql as $$
+  select kedaluwarsa from public.v_insentif where periode_id = p_periode and karyawan_id = p_karyawan;
+$$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai)
+values ('11111111-0000-0000-0000-000000000007', 8, 2026, '2026-08-01', '2026-08-31');
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk) values
+ ('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1', 20, 10, 5, 60, 40, 30, 20),
+ ('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2', 20, 10, 5, 60, 40, 30, 20),
+ ('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000e1', 20, 10, 5, 60, 0, 30, 20);
+select public.override_realisasi('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1',
+  '{"ec_p1":22,"ec_p2":11,"ec_gdp":5,"omset":60,"call":45,"kopi":32,"hk_aktual":20}', 'Data lapangan Agustus');
+select public.override_realisasi('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2',
+  '{"ec_p1":22,"ec_p2":11,"ec_gdp":5,"omset":60,"call":38,"kopi":32,"hk_aktual":20}', 'Data lapangan Agustus');
+select pg_temp.cek((select string_agg(status_kpi::text, '/' order by karyawan_id) from realisasi_kpi
+                    where periode_id = '11111111-0000-0000-0000-000000000007') = 'lolos/gugur/target_tidak_ada',
+  'Realisasi Agustus: Budi LOLOS, Cici GUGUR, Eka target_tidak_ada');
+
+select pg_temp.cek((select r = '{"dibuat":3,"ditimpa":0,"dilewati":0,"peringatan":null}'::jsonb
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000007') r),
+  'Generate Agustus: 3 dibuat, tanpa peringatan (periode sudah selesai)');
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1')
+                   = 'lolos/150000/100000/100000/150000/0/0/0/500000',
+  'LOLOS: 150.000/100.000/100.000/150.000/0/0/0, total 500.000');
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2')
+                   = 'gugur/0/0/0/0/0/0/0/0', 'GUGUR: semua 0');
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000e1')
+                   = 'target_tidak_ada/0/0/0/0/0/0/0/0', 'Target tidak ada: semua 0 (keputusan No. 5)');
+select pg_temp.cek((select r = '{"dibuat":0,"ditimpa":0,"dilewati":3,"peringatan":null}'::jsonb
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000007') r),
+  'Generate kedua kali: semua dilewati');
+select pg_temp.cek(not exists (select 1 from v_insentif where periode_id = '11111111-0000-0000-0000-000000000007' and kedaluwarsa),
+  'Baru digenerate → tidak kedaluwarsa');
+select pg_temp.harus_gagal($$select public.generate_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000d1')$$,
+  'Karyawan ini belum punya realisasi di periode Agustus 2026', 'Generate satu motoris tanpa realisasi ditolak');
+
+-- Aturan periode EC P1 175.000 → kedaluwarsa; tandai dibayar ditolak; timpa → 525.000 (id tetap).
+select set_config('uji.id_b1', pg_temp.id_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1')::text, false);
+select public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000007',
+  pg_temp.aturan('ec_p1:175000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'));
+select pg_temp.cek(pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1')
+               and not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2'),
+  'Aturan berubah → Budi kedaluwarsa; Cici (GUGUR, tetap 0) tidak');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[current_setting('uji.id_b1')::uuid], '2026-09-30')$$,
+  'Realisasi Budi Agustus 2026 berubah, generate ulang dulu', 'Tandai dibayar insentif kedaluwarsa ditolak');
+select pg_temp.cek((select r ->> 'ditimpa' = '1' from public.generate_insentif('11111111-0000-0000-0000-000000000007',
+                    '00000000-0000-0000-0000-0000000000b1', true) r),
+  'Generate ulang satu motoris: 1 ditimpa');
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1')
+                   = 'lolos/175000/100000/100000/150000/0/0/0/525000'
+               and pg_temp.id_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1')
+                   = current_setting('uji.id_b1')::uuid
+               and not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1'),
+  'Aturan periode EC P1 175.000 → total 525.000; baris sama ditimpa; tidak kedaluwarsa lagi');
+
+-- Kembali ke default; target EC GDP 0 → komponen GDP 0 → 400.000.
+select public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000007');
+update target_kpi set ec_gdp = 0
+where periode_id = '11111111-0000-0000-0000-000000000007' and karyawan_id = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek((select r = '{"dibuat":0,"ditimpa":3,"dilewati":0,"peringatan":null}'::jsonb
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000007', null, true) r),
+  'Generate ulang semua yang belum dibayar: 3 ditimpa');
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1')
+                   = 'lolos/150000/100000/0/150000/0/0/0/400000',
+  'Target EC GDP 0 → komponen GDP 0, total 400.000');
+update target_kpi set ec_gdp = 5
+where periode_id = '11111111-0000-0000-0000-000000000007' and karyawan_id = '00000000-0000-0000-0000-0000000000b1';
+select public.generate_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1', true);
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1') like '%/500000',
+  'Target GDP dipulihkan → 500.000');
+
+-- Tandai dibayar (banyak sekaligus).
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[current_setting('uji.id_b1')::uuid], '2026-11-07')$$,
+  'Tanggal bayar tidak boleh di masa depan', 'Tanggal bayar masa depan ditolak');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar('{}', '2026-09-30')$$,
+  'Pilih minimal satu insentif', 'Tandai dibayar tanpa pilihan ditolak');
+select pg_temp.cek(public.tandai_insentif_dibayar(array[
+    current_setting('uji.id_b1')::uuid,
+    pg_temp.id_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2')], '2026-09-30') = 2,
+  'Tandai dibayar 2 insentif sekaligus');
+select pg_temp.cek((select (status_bayar, dibayar_pada) = ('sudah'::status_bayar, '2026-09-30'::date)
+                    from v_insentif where id = current_setting('uji.id_b1')::uuid)
+               and not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1'),
+  'Status sudah + tanggal bayar 30 Sep');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[current_setting('uji.id_b1')::uuid], '2026-10-01')$$,
+  'Insentif Budi Agustus 2026 sudah dibayar', 'Tandai dibayar dua kali ditolak');
+
+-- Sudah dibayar: tidak ditimpa, tidak bisa dihapus.
+select public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000007',
+  pg_temp.aturan('ec_p1:175000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'));
+select pg_temp.cek((select r = '{"dibuat":0,"ditimpa":1,"dilewati":2,"peringatan":null}'::jsonb
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000007', null, true) r)
+               and pg_temp.insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1') like '%/500000'
+               and not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b1'),
+  'Timpa: yang sudah dibayar dilewati (tetap 500.000, tidak ditandai kedaluwarsa)');
+select public.hapus_aturan_insentif_periode('11111111-0000-0000-0000-000000000007');
+select pg_temp.harus_gagal($$select public.hapus_insentif(current_setting('uji.id_b1')::uuid, 'Salah input')$$,
+  'Insentif yang sudah dibayar tidak bisa dihapus%', 'Hapus insentif yang sudah dibayar ditolak');
+
+-- Batal dibayar: alasan wajib, tercatat di audit.
+select pg_temp.harus_gagal($$select public.batal_dibayar(current_setting('uji.id_b1')::uuid, ' ')$$,
+  'Alasan wajib diisi%', 'Batal dibayar tanpa alasan ditolak');
+select public.batal_dibayar(current_setting('uji.id_b1')::uuid, 'Transfer gagal');
+select pg_temp.cek((select (status_bayar, dibayar_pada) = ('belum'::status_bayar, null::date)
+                    from insentif where id = current_setting('uji.id_b1')::uuid)
+               and (select count(*) from audit_log where tabel = 'insentif' and aksi = 'UPDATE'
+                    and record_id = current_setting('uji.id_b1') and alasan = 'Transfer gagal') = 1,
+  'Batal dibayar → belum, audit beralasan');
+select pg_temp.harus_gagal($$select public.batal_dibayar(current_setting('uji.id_b1')::uuid, 'Lagi')$$,
+  'Insentif ini belum dibayar', 'Batal dibayar insentif yang belum dibayar ditolak');
+
+-- Realisasi hilang (target Eka dihapus, tanpa rekap) → insentif belum dibayar kedaluwarsa; generate tidak menyentuhnya.
+select set_config('uji.id_e1', pg_temp.id_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000e1')::text, false);
+select public.hapus_target((select id from target_kpi where periode_id = '11111111-0000-0000-0000-000000000007'
+                            and karyawan_id = '00000000-0000-0000-0000-0000000000e1' and dihapus_pada is null), 'Salah karyawan');
+select pg_temp.cek(not exists (select 1 from realisasi_kpi where periode_id = '11111111-0000-0000-0000-000000000007'
+                               and karyawan_id = '00000000-0000-0000-0000-0000000000e1')
+               and pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000e1'),
+  'Baris realisasi hilang → insentif belum dibayar kedaluwarsa');
+select pg_temp.cek((select r = '{"dibuat":0,"ditimpa":1,"dilewati":1,"peringatan":null}'::jsonb
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000007', null, true) r)
+               and pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000e1'),
+  'Generate ulang hanya peserta yang punya realisasi; insentif Eka tetap kedaluwarsa');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[current_setting('uji.id_e1')::uuid], '2026-09-30')$$,
+  'Realisasi Eka Agustus 2026 berubah, generate ulang dulu', 'Tandai dibayar insentif tanpa realisasi ditolak');
+
+-- Hapus = soft delete, alasan wajib, audit.
+select pg_temp.harus_gagal($$select public.hapus_insentif(current_setting('uji.id_e1')::uuid, '')$$,
+  'Alasan wajib diisi%', 'Hapus insentif tanpa alasan ditolak');
+select public.hapus_insentif(current_setting('uji.id_e1')::uuid, 'Target dihapus');
+select pg_temp.cek(not exists (select 1 from v_insentif where id = current_setting('uji.id_e1')::uuid)
+               and (select dihapus_pada is not null from insentif where id = current_setting('uji.id_e1')::uuid)
+               and (select count(*) from audit_log where tabel = 'insentif' and record_id = current_setting('uji.id_e1')
+                    and alasan = 'Target dihapus') = 1,
+  'Hapus insentif: soft delete, hilang dari v_insentif, audit beralasan');
+select pg_temp.harus_gagal($$select public.hapus_insentif(current_setting('uji.id_e1')::uuid, 'Lagi')$$,
+  'Insentif tidak ditemukan', 'Hapus dua kali ditolak');
+commit;
+
+-- Insentif dipakai slip: batal dibayar ditolak bila slip final; hapus ditolak bila dipakai slip apa pun (draft juga).
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+insert into slip_gaji (karyawan_id, bulan, tahun, insentif_id, parameter_gaji_id, status, final_pada) values
+ ('00000000-0000-0000-0000-0000000000b2', 9, 2026, pg_temp.id_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2'),
+  public.parameter_gaji_untuk_bulan(9, 2026), 'final', now()),
+ ('00000000-0000-0000-0000-0000000000b1', 11, 2026, current_setting('uji.id_b1')::uuid,
+  public.parameter_gaji_untuk_bulan(11, 2026), 'draft', null);
+select pg_temp.harus_gagal($$select public.batal_dibayar(pg_temp.id_insentif('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000b2'), 'Koreksi')$$,
+  'Insentif sudah dipakai slip gaji September 2026 (final); ubah slip dulu', 'Batal dibayar ditolak bila dipakai slip final');
+select pg_temp.harus_gagal($$select public.hapus_insentif(current_setting('uji.id_b1')::uuid, 'Koreksi')$$,
+  'Insentif dipakai slip gaji November 2026 (draft); hapus atau ubah slip dulu', 'Hapus ditolak bila dipakai slip draft');
+select pg_temp.cek((select status_slip = 'draft' from v_insentif where id = current_setting('uji.id_b1')::uuid),
+  'v_insentif menampilkan status slip pemakai');
+rollback;
+
+-- November (2–6 Nov, hari ini 6 Nov → belum selesai): peringatan; kedaluwarsa setelah koreksi rekap.
+-- Eka: realisasi 3/40/20/10/5/60/11 (HK/Call/EC P1/EC P2/GDP/Omset/Kopi) vs target 20/10/5/60/40/10/3 → LOLOS 500.000.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek((select r = '{"dibuat":1,"ditimpa":0,"dilewati":0,"peringatan":"Periode belum selesai, insentif bisa berubah"}'::jsonb
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1') r),
+  'Generate periode belum selesai: dibuat + peringatan');
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1')
+                   = 'lolos/150000/100000/100000/150000/0/0/0/500000', 'Eka November: 500.000');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[pg_temp.id_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1')], '2026-11-06')$$,
+  'Periode November 2026 belum selesai; insentif belum bisa dibayar', 'Tandai dibayar periode belum selesai ditolak');
+-- Koreksi 3 Nov: EC P1 19 → 1 → (21 + 1 + 20) / 3 = 14 < 20 → komponen EC P1 0 (bukan penentu, tetap LOLOS).
+select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(38, 1, 9, 'DSP:6:32,LBD:4:30,KOP:1:3'), 'Salah input EC P1');
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/14/10/5/60/11/lolos'
+               and pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1'),
+  'Koreksi rekap mengubah hasil → kedaluwarsa (Realisasi berubah, generate ulang)');
+select public.generate_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', true);
+select pg_temp.cek(pg_temp.insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1')
+                   = 'lolos/0/100000/100000/150000/0/0/0/350000'
+               and not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1'),
+  'Generate ulang → 350.000, penanda hilang');
+select public.koreksi_rekap('00000000-0000-0000-0000-0000000000e1', '2026-11-03', pg_temp.data_rekap(38, 19, 9, 'DSP:6:32,LBD:4:30,KOP:1:3'), 'Kembalikan uji');
+select public.generate_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1', true);
+select pg_temp.cek(pg_temp.realisasi('00000000-0000-0000-0000-0000000000e1') = '3/40/20/10/5/60/11/lolos'
+               and pg_temp.insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1') like '%/500000'
+               and not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1'),
+  'Rekap dipulihkan + generate ulang → 500.000');
+-- Hitung ulang tanpa perubahan angka tidak membuat kedaluwarsa (bandingkan hasil, bukan waktu).
+select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005');
+select pg_temp.cek(not pg_temp.kedaluwarsa('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1'),
+  'Hitung ulang tanpa perubahan → tidak kedaluwarsa');
+commit;
+
+-- Motoris: hanya melihat insentif miliknya, tidak bisa menulis.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.cek((select count(*) from v_insentif) = 1
+               and (select bool_and(karyawan_id = '00000000-0000-0000-0000-0000000000e1') from insentif)
+               and (select not kedaluwarsa and total = 500000 from v_insentif),
+  'Motoris: hanya insentif miliknya (v_insentif & tabel), penanda terbaca');
+select pg_temp.harus_gagal($$select public.generate_insentif('11111111-0000-0000-0000-000000000005')$$,
+  'Akses ditolak', 'Motoris tidak bisa generate insentif');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array[pg_temp.id_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1')], '2026-11-06')$$,
+  'Akses ditolak', 'Motoris tidak bisa tandai dibayar');
+select pg_temp.harus_gagal($$select public.batal_dibayar(pg_temp.id_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1'), 'Coba-coba')$$,
+  'Akses ditolak', 'Motoris tidak bisa batal dibayar');
+select pg_temp.harus_gagal($$select public.hapus_insentif(pg_temp.id_insentif('11111111-0000-0000-0000-000000000005', '00000000-0000-0000-0000-0000000000e1'), 'Coba-coba')$$,
+  'Akses ditolak', 'Motoris tidak bisa hapus insentif');
+select pg_temp.harus_gagal($$insert into public.insentif (periode_id, karyawan_id, status_kpi) values ('11111111-0000-0000-0000-000000000007', '00000000-0000-0000-0000-0000000000e1', 'lolos')$$,
+  '%row-level security%', 'Motoris tidak bisa insert insentif langsung');
+update insentif set status_bayar = 'sudah', dibayar_pada = '2026-11-06' where karyawan_id = '00000000-0000-0000-0000-0000000000e1';
+commit;
+select pg_temp.cek((select status_bayar = 'belum' from insentif where periode_id = '11111111-0000-0000-0000-000000000005'
+                    and karyawan_id = '00000000-0000-0000-0000-0000000000e1' and dihapus_pada is null),
+  'Motoris tidak bisa mengubah insentif langsung');
+
 \echo SEMUA UJI LULUS

@@ -2,9 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CalendarRange, TriangleAlert } from "lucide-react";
 import { GridTargetKpi } from "@/components/motoris/kartu-target-kpi";
+import { RiwayatInsentif } from "@/components/motoris/riwayat-insentif";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { wajibPeran } from "@/lib/auth/sesi";
+import { muatRiwayatInsentif } from "@/lib/dashboard/insentif";
 import { formatPeriode, formatTanggal } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { KOLOM_REALISASI, type BarisRealisasi } from "@/lib/validasi/realisasi";
@@ -18,11 +20,10 @@ export default async function HalamanKpi() {
   await wajibPeran("motoris");
   const supabase = await createClient();
 
-  const { data: periode, error } = await supabase
-    .from("periode_kpi")
-    .select("id, bulan, tahun, tgl_mulai, tgl_selesai, hk_target")
-    .eq("status", "aktif")
-    .maybeSingle<PeriodeAktif>();
+  const [{ data: periode, error }, riwayat] = await Promise.all([
+    supabase.from("periode_kpi").select("id, bulan, tahun, tgl_mulai, tgl_selesai, hk_target").eq("status", "aktif").maybeSingle<PeriodeAktif>(),
+    muatRiwayatInsentif(supabase).catch(() => null),
+  ]);
 
   if (error) {
     return (
@@ -34,12 +35,15 @@ export default async function HalamanKpi() {
 
   if (!periode) {
     return (
-      <Card>
-        <CardHeader>
-          <CardTitle>KPI</CardTitle>
-          <CardDescription>Belum ada periode KPI yang aktif. Hubungi admin.</CardDescription>
-        </CardHeader>
-      </Card>
+      <div className="space-y-3">
+        <Card>
+          <CardHeader>
+            <CardTitle>KPI</CardTitle>
+            <CardDescription>Belum ada periode KPI yang aktif. Hubungi admin.</CardDescription>
+          </CardHeader>
+        </Card>
+        <RiwayatInsentif riwayat={riwayat} />
+      </div>
     );
   }
 
@@ -99,6 +103,8 @@ export default async function HalamanKpi() {
           </Link>
         </CardContent>
       </Card>
+
+      <RiwayatInsentif riwayat={riwayat} />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { kelompokkanAchievement } from "@/lib/achievement";
 import { wajibPeran } from "@/lib/auth/sesi";
+import { muatRiwayatInsentif } from "@/lib/dashboard/insentif";
 import { muatAchievement, muatPeriodeAktifDanLalu } from "@/lib/dashboard/periode";
 import { formatBulat, formatJam, formatPeriode, formatRupiah, formatTanggal, hariIniJakarta } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
@@ -19,7 +20,6 @@ import { INFO_KPI } from "@/lib/validasi/target";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-type InsentifTerakhir = { total: number; status_bayar: "belum" | "sudah"; periode_kpi: { bulan: number; tahun: number } | null };
 type SlipTerakhir = { diterima: number; bulan: number; tahun: number; dibayar_pada: string | null };
 
 async function muatData() {
@@ -30,13 +30,7 @@ async function muatData() {
     muatAchievement(supabase, aktif?.id),
     muatAchievement(supabase, lalu?.id),
     // RLS: motoris hanya miliknya; slip hanya yang sudah dibayar.
-    supabase
-      .from("insentif")
-      .select("total, status_bayar, periode_kpi(bulan, tahun)")
-      .is("dihapus_pada", null)
-      .order("dibuat_pada", { ascending: false })
-      .limit(1)
-      .maybeSingle<InsentifTerakhir>(),
+    muatRiwayatInsentif(supabase, 1),
     supabase
       .from("slip_gaji")
       .select("diterima, bulan, tahun, dibayar_pada")
@@ -53,7 +47,7 @@ async function muatData() {
     lalu,
     achAktif: kelompokkanAchievement(achAktif)[0] ?? null,
     achLalu: kelompokkanAchievement(achLalu)[0] ?? null,
-    insentif: insentif.data,
+    insentif: insentif[0] ?? null,
     slip: slip.data,
   };
 }
@@ -130,7 +124,7 @@ export default async function DashboardMotoris() {
           nilai={insentif ? formatRupiah(insentif.total) : null}
           keterangan={
             insentif
-              ? `${insentif.periode_kpi ? formatPeriode(insentif.periode_kpi.bulan, insentif.periode_kpi.tahun) : ""} · ${insentif.status_bayar === "sudah" ? "dibayar" : "belum dibayar"}`
+              ? `${formatPeriode(insentif.bulan, insentif.tahun)} · ${insentif.status_bayar === "sudah" ? "dibayar" : "belum dibayar"}`
               : undefined
           }
         />
