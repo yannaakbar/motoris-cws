@@ -2102,6 +2102,37 @@ select pg_temp.cek((select (parameter_gaji_id, hk_aktual, hk_target, diterima)
   'Slip Januari 2027 memakai parameter "mulai slip Januari 2027"; tanpa rekap → hanya tunjangan');
 select pg_temp.harus_gagal($$update public.parameter_gaji set jaminan = 1 where id = '55555555-0000-0000-0000-000000000002'$$,
   'Sudah dipakai slip, buat baris baru', 'Parameter yang dipakai slip tidak bisa diubah (No. 27)');
+
+-- Tanggal bayar default = least(tanggal bayar periode gaji, hari ini). Hari ini dipatok 29 Okt (sebelum tanggal bayar 30 Okt).
+select public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000b1', 10, 2026)]);
+select set_config('uji.hari_ini', '2026-10-29', true);
+select pg_temp.harus_gagal($$select public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000b1', 10, 2026)], '2026-10-31')$$,
+  '%di masa depan%', 'Hari ini 29 Okt: tanggal 31 Okt diisi manual ditolak');
+select public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000b1', 10, 2026)]);
+select pg_temp.cek((select dibayar_pada = '2026-10-29' from slip_gaji where id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000b1', 10, 2026)),
+  'Hari ini 29 Okt: tandai dibayar tanpa tanggal tercatat 29 Okt (tanggal bayar 30 Okt belum tiba)');
+select set_config('uji.hari_ini', '2026-11-06', true);
+
+-- Insentif dibayar terpisah lalu aturan berubah (akan kedaluwarsa bila belum dibayar) → finalkan tetap bisa, insentif slip 0.
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk)
+values ('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000e1', 20, 10, 5, 60, 40, 30, 20);
+select public.override_realisasi('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000e1',
+  '{"ec_p1":22,"ec_p2":11,"ec_gdp":5,"omset":60,"call":45,"kopi":32,"hk_aktual":20}', 'Data lapangan September');
+select public.generate_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000e1');
+select public.tandai_insentif_dibayar(array[pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000e1')], '2026-10-20');
+select public.simpan_aturan_insentif('11111111-0000-0000-0000-000000000008',
+  pg_temp.aturan('ec_p1:200000:n,ec_p2:100000:n,ec_gdp:100000:n,omset:150000:n,call:0:y,kopi:0:y,hk:0:y'));
+select pg_temp.cek((select total = 525000 and status_bayar = 'sudah' from insentif
+                    where id = pg_temp.id_insentif('11111111-0000-0000-0000-000000000008', '00000000-0000-0000-0000-0000000000e1')),
+  'Insentif Eka tersimpan 525.000 (aturan EC P1 175.000, sudah dibayar); aturan sekarang menghasilkan 550.000');
+select public.generate_slip(10, 2026, '00000000-0000-0000-0000-0000000000e1');
+select pg_temp.cek(public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000e1', 10, 2026)]) = 1,
+  'Insentif dibayar terpisah + berubah → finalkan tetap bisa');
+select pg_temp.cek((select (status, insentif) = ('final'::status_slip, 0::bigint) from slip_gaji
+                    where id = pg_temp.id_slip('00000000-0000-0000-0000-0000000000e1', 10, 2026))
+               and 'Insentif September 2026 sudah dibayar terpisah tanggal 20 Oktober 2026'
+                   = any (pg_temp.peringatan('00000000-0000-0000-0000-0000000000e1')),
+  'Slip Eka final, insentif 0, peringatan dibayar terpisah');
 commit;
 
 -- Motoris: hanya slip miliknya yang dibayar; tidak bisa menulis.

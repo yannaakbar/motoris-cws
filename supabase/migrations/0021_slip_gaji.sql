@@ -679,7 +679,10 @@ begin
       raise exception 'Insentif % % belum digenerate', public.label_periode(v_bl.bulan, v_bl.tahun), v_nama
         using errcode = 'P0001';
     end if;
-    if v_i.id is not null and public.insentif_kedaluwarsa(v_i) then
+    -- Insentif yang dibayar terpisah masuk slip 0, jadi kedaluwarsa tidak berpengaruh.
+    if v_i.id is not null
+       and not (v_i.status_bayar = 'sudah' and v_i.dibayar_lewat_slip_id is distinct from v_id)
+       and public.insentif_kedaluwarsa(v_i) then
       raise exception 'Insentif % % kedaluwarsa, generate ulang dulu', public.label_periode(v_bl.bulan, v_bl.tahun), v_nama
         using errcode = 'P0001';
     end if;
@@ -730,7 +733,7 @@ revoke all on function public.batal_final(uuid, text) from public, anon;
 grant execute on function public.batal_final(uuid, text) to authenticated;
 
 -- ---------- Tandai dibayar (semua atau tidak sama sekali) ----------
--- p_tanggal null = tanggal bayar periode gaji. Insentif terkait yang masih 'belum' ikut ditandai 'sudah'
+-- p_tanggal null = least(tanggal bayar periode gaji, hari ini). Insentif terkait yang masih 'belum' ikut ditandai 'sudah'
 -- (dibayar_lewat_slip_id = slip); insentif yang dibayar terpisah tidak diubah.
 create or replace function public.tandai_slip_dibayar(p_ids uuid[], p_tanggal date default null)
 returns integer
@@ -762,7 +765,9 @@ begin
       raise exception 'Slip % % harus final sebelum ditandai dibayar', v_nama, public.label_periode(v_s.bulan, v_s.tahun)
         using errcode = 'P0001';
     end if;
-    v_tanggal := coalesce(p_tanggal, (select tanggal_bayar from public.periode_gaji where id = v_s.periode_gaji_id));
+    -- Default: tanggal bayar periode gaji, atau hari ini bila tanggal bayar belum tiba.
+    v_tanggal := coalesce(p_tanggal, least((select tanggal_bayar from public.periode_gaji where id = v_s.periode_gaji_id),
+                                           public.hari_ini_jakarta()));
     if v_tanggal > public.hari_ini_jakarta() then
       raise exception 'Tanggal bayar % di masa depan; pilih tanggal hari ini atau sebelumnya', to_char(v_tanggal, 'DD-MM-YYYY')
         using errcode = 'P0001';
