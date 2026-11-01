@@ -2441,4 +2441,99 @@ select pg_temp.harus_gagal($$select public.data_rekap_harian('2027-02-01', '2027
 select pg_temp.harus_gagal($$insert into public.kunci_rekap (tanggal, terkunci) values ('2027-02-04', false)$$, '%row-level security%', 'Motoris tidak bisa menulis kunci_rekap');
 commit;
 
+-- 22. Arsip migrasi v1.3 (0023)
+-- Indah (d9): periode Februari 2029 (insentif arsip SUDAH, dibayar lewat slip arsip Maret 2029)
+-- dan Maret 2029 (insentif arsip BELUM 250.000 → dibayar lewat slip April 2029 sistem baru).
+set uji.hari_ini = '2029-05-06';
+insert into auth.users (id, email, raw_app_meta_data) values
+ ('00000000-0000-0000-0000-0000000000d9', 'indah@cws.test', '{"role":"motoris","nama":"Indah","id_karyawan":"KRY090"}');
+
+-- Arsip hanya bisa dibuat dari koneksi DB langsung dengan app.migrasi = 'impor'.
+begin;
+select set_config('app.migrasi', 'impor', true);
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai, status) values
+ ('11111111-0000-0000-0000-000000000022', 2, 2029, '2029-02-01', '2029-02-28', 'nonaktif'),
+ ('11111111-0000-0000-0000-000000000023', 3, 2029, '2029-03-01', '2029-03-30', 'nonaktif');
+insert into insentif (id, periode_id, karyawan_id, status_kpi, insentif_ec_p1, insentif_omset, total, sumber) values
+ ('22222222-0000-0000-0000-000000000022', '11111111-0000-0000-0000-000000000022', '00000000-0000-0000-0000-0000000000d9', 'lolos', 150000, 150000, 300000, 'migrasi'),
+ ('22222222-0000-0000-0000-000000000023', '11111111-0000-0000-0000-000000000023', '00000000-0000-0000-0000-0000000000d9', 'lolos', 150000, 100000, 250000, 'migrasi');
+insert into slip_gaji (id, karyawan_id, bulan, tahun, insentif_id, parameter_gaji_id, hk_target, hk_aktual, hk_target_manual, hk_aktual_manual,
+  gaji_pokok, uang_bensin, uang_makan, tunjangan_tetap, insentif, total_penerimaan,
+  bpjs_tk, bpjs_kes, jaminan, total_potongan, diterima, status, final_pada, dibayar_pada, sumber)
+values ('33333333-0000-0000-0000-000000000022', '00000000-0000-0000-0000-0000000000d9', 3, 2029, '22222222-0000-0000-0000-000000000022',
+  public.parameter_gaji_untuk_bulan(3, 2029), 20, 19, true, true,
+  1622727, 475000, 427500, 338636, 300000, 3163863, 71081, 23694, 100000, 194775, 2969088, 'dibayar', now(), '2029-03-30', 'migrasi');
+update insentif set status_bayar = 'sudah', dibayar_pada = '2029-03-30', dibayar_lewat_slip_id = '33333333-0000-0000-0000-000000000022'
+where id = '22222222-0000-0000-0000-000000000022';
+commit;
+
+select pg_temp.harus_gagal($$insert into public.insentif (periode_id, karyawan_id, status_kpi, sumber)
+  values ('11111111-0000-0000-0000-000000000023', '00000000-0000-0000-0000-000000000101', 'gugur', 'migrasi')$$,
+  'Insentif arsip v1.3 hanya dibuat oleh skrip migrasi', 'Insentif sumber migrasi ditolak tanpa app.migrasi');
+select pg_temp.cek((select (nomor, periode_gaji_id is not null) = (1, true) from slip_gaji where id = '33333333-0000-0000-0000-000000000022'),
+  'Slip arsip: periode gaji & nomor diisi trigger');
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.override_realisasi('11111111-0000-0000-0000-000000000023', '00000000-0000-0000-0000-0000000000d9',
+  '{"ec_p1":1,"ec_p2":1,"ec_gdp":1,"omset":1,"call":1,"kopi":1,"hk_aktual":1}', 'Migrasi v1.3 – rekap tidak tersedia');
+select pg_temp.harus_gagal($$update public.insentif set insentif_ec_p1 = 0, total = 150000 where id = '22222222-0000-0000-0000-000000000023'$$,
+  'Insentif arsip v1.3 hanya-baca', 'Nilai insentif arsip tidak bisa diubah');
+select pg_temp.harus_gagal($$select public.hapus_insentif('22222222-0000-0000-0000-000000000023', 'Coba hapus')$$,
+  'Insentif arsip v1.3 hanya-baca', 'Hapus insentif arsip ditolak');
+select pg_temp.harus_gagal($$select public.tandai_insentif_dibayar(array['22222222-0000-0000-0000-000000000023']::uuid[], '2029-04-30')$$,
+  'Insentif arsip v1.3 hanya bisa dibayar lewat slip gaji', 'Arsip belum dibayar tidak bisa ditandai dari menu Insentif');
+select pg_temp.harus_gagal($$select public.batal_dibayar('22222222-0000-0000-0000-000000000022', 'Coba batal')$$,
+  '%', 'Batal dibayar insentif arsip (dibayar slip arsip) ditolak');
+select pg_temp.cek((select status_bayar = 'sudah' from insentif where id = '22222222-0000-0000-0000-000000000022'),
+  'Insentif arsip tetap sudah dibayar');
+select pg_temp.cek((select not kedaluwarsa and sumber = 'migrasi' from v_insentif where id = '22222222-0000-0000-0000-000000000023'),
+  'Insentif arsip tidak pernah kedaluwarsa (walau realisasi sekarang berbeda)');
+select pg_temp.cek((select (r ->> 'dibuat', r ->> 'ditimpa', r ->> 'dilewati') = ('0', '0', '1')
+                    from public.generate_insentif('11111111-0000-0000-0000-000000000023', '00000000-0000-0000-0000-0000000000d9', true) r)
+               and (select total = 250000 from insentif where id = '22222222-0000-0000-0000-000000000023'),
+  'Generate insentif (timpa) melewati arsip, nilai arsip tetap');
+select pg_temp.harus_gagal($$update public.slip_gaji set pph21 = 1 where id = '33333333-0000-0000-0000-000000000022'$$,
+  'Slip arsip v1.3 hanya-baca%', 'Slip arsip tidak bisa diubah');
+select pg_temp.harus_gagal($$select public.simpan_pdf_slip('33333333-0000-0000-0000-000000000022', 'x/y.pdf')$$,
+  '%', 'PDF slip arsip ditolak');
+select pg_temp.harus_gagal($$select public.hapus_slip('33333333-0000-0000-0000-000000000022', 'Coba hapus')$$,
+  '%', 'Hapus slip arsip ditolak');
+select pg_temp.cek((select peringatan = '{}' and sumber = 'migrasi' from v_slip_gaji where id = '33333333-0000-0000-0000-000000000022'),
+  'Slip arsip tanpa peringatan (HK rekap berbeda tidak dilaporkan)');
+select pg_temp.cek((select (r ->> 'dibuat', r ->> 'dilewati') = ('0', '1') from public.generate_slip(3, 2029, '00000000-0000-0000-0000-0000000000d9') r),
+  'Generate slip melewati slip arsip');
+
+-- Slip April 2029 sistem baru memakai insentif arsip Maret (nilai arsip, tidak dihitung ulang).
+select public.generate_slip(4, 2029, '00000000-0000-0000-0000-0000000000d9');
+select pg_temp.cek((select (insentif_id, insentif, sumber) = ('22222222-0000-0000-0000-000000000023'::uuid, 250000::bigint, 'sistem')
+                    from slip_gaji where karyawan_id = '00000000-0000-0000-0000-0000000000d9' and bulan = 4 and tahun = 2029),
+  'Slip April sistem memakai insentif arsip Maret 250.000');
+select public.finalkan_slip(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000d9', 4, 2029)]);
+select public.tandai_slip_dibayar(array[pg_temp.id_slip('00000000-0000-0000-0000-0000000000d9', 4, 2029)], '2029-04-30');
+select pg_temp.cek((select (status_bayar, dibayar_pada, dibayar_lewat_slip_id)
+                           = ('sudah'::status_bayar, '2029-04-30'::date, pg_temp.id_slip('00000000-0000-0000-0000-0000000000d9', 4, 2029))
+                    from insentif where id = '22222222-0000-0000-0000-000000000023'),
+  'Tandai slip dibayar menandai insentif arsip sudah (lewat slip)');
+select public.batal_slip_dibayar(pg_temp.id_slip('00000000-0000-0000-0000-0000000000d9', 4, 2029), 'Salah tanggal');
+select pg_temp.cek((select (status_bayar, dibayar_lewat_slip_id is null) = ('belum'::status_bayar, true)
+                    from insentif where id = '22222222-0000-0000-0000-000000000023'),
+  'Batal slip dibayar mengembalikan insentif arsip ke belum');
+commit;
+
+-- Pintas 'hapus' (hapus_migrasi.sql): arsip bisa dihapus dari koneksi langsung.
+begin;
+select set_config('app.migrasi', 'hapus', true);
+update insentif set status_bayar = 'belum', dibayar_pada = null, dibayar_lewat_slip_id = null where id = '22222222-0000-0000-0000-000000000022';
+delete from slip_gaji where id = '33333333-0000-0000-0000-000000000022';
+delete from insentif where id = '22222222-0000-0000-0000-000000000022';
+select pg_temp.cek(not exists (select 1 from slip_gaji where id = '33333333-0000-0000-0000-000000000022')
+               and not exists (select 1 from insentif where id = '22222222-0000-0000-0000-000000000022'),
+  'Pintas hapus migrasi: slip & insentif arsip terhapus');
+rollback;
+select pg_temp.harus_gagal($$delete from public.slip_gaji where id = '33333333-0000-0000-0000-000000000022'$$,
+  'Slip arsip v1.3 hanya-baca%', 'Tanpa pintas: slip arsip tidak bisa dihapus');
+set uji.hari_ini = '2026-11-06';
+
 \echo SEMUA UJI LULUS

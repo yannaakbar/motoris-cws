@@ -12,6 +12,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const supabase = await createClient();
   const hasil = await renderPdfSlip(supabase, cek.data);
   if (!hasil) return new Response("Slip tidak ditemukan", { status: 404 });
+  if (hasil.slip.sumber === "migrasi") return new Response("Slip arsip v1.3 tidak punya PDF", { status: 404 });
   const nama = hasil.slip.nomor_slip.replace(/\//g, "-");
   return new Response(new Uint8Array(hasil.pdf), {
     headers: {

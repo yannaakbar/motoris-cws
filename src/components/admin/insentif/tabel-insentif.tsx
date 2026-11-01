@@ -66,11 +66,12 @@ export function TabelInsentif({ periode, semuaPeriode, motoris, punyaRealisasi, 
   const pesertaGenerate = punyaRealisasi.map((id) => petaMotoris.get(id)).filter((m): m is MotorisInsentif => !!m);
   pesertaGenerate.sort((a, b) => a.nama.localeCompare(b.nama));
 
-  const bisaDibayar = (b: BarisInsentif) => b.status_bayar === "belum" && !b.kedaluwarsa && !belumSelesai;
+  const bisaDibayar = (b: BarisInsentif) => b.status_bayar === "belum" && !b.kedaluwarsa && !belumSelesai && b.sumber !== "migrasi";
   const pilihan = urut.filter((b) => dipilih.has(b.id) && bisaDibayar(b));
   const semuaBisa = urut.filter(bisaDibayar);
   const jumlahKedaluwarsa = baris.filter((b) => b.kedaluwarsa).length;
   const jumlahBelum = baris.filter((b) => b.status_bayar === "belum");
+  const bisaDitimpa = jumlahBelum.filter((b) => b.sumber !== "migrasi");
   const jumlahSudah = baris.filter((b) => b.status_bayar === "sudah");
   const total = (daftar: BarisInsentif[]) => daftar.reduce((n, b) => n + Number(b.total), 0);
 
@@ -200,7 +201,7 @@ export function TabelInsentif({ periode, semuaPeriode, motoris, punyaRealisasi, 
           {sedangProses && !dialog ? <Loader2 className="animate-spin" /> : <Sparkles />}
           Generate
         </Button>
-        <Button variant="outline" className="h-9" onClick={() => setDialog({ jenis: "timpa" })} disabled={sedangProses || !jumlahBelum.length}>
+        <Button variant="outline" className="h-9" onClick={() => setDialog({ jenis: "timpa" })} disabled={sedangProses || !bisaDitimpa.length}>
           <RefreshCw />
           Generate ulang yang belum dibayar
         </Button>
@@ -267,6 +268,9 @@ export function TabelInsentif({ periode, semuaPeriode, motoris, punyaRealisasi, 
                     <div className="flex flex-wrap items-center gap-1">
                       <Badge className={KELAS_STATUS_KPI[b.status_kpi]}>{LABEL_STATUS_KPI[b.status_kpi]}</Badge>
                       {b.kedaluwarsa && <Badge className="bg-warning text-warning-foreground">Realisasi berubah, generate ulang</Badge>}
+                      {b.sumber === "migrasi" && (
+                        <Badge variant="secondary" title="Diimpor dari sheet v1.3 apa adanya; hanya-baca, dibayar lewat slip gaji">Arsip v1.3</Badge>
+                      )}
                     </div>
                   </TableCell>
                   {kolom.map((k) => (
@@ -288,7 +292,7 @@ export function TabelInsentif({ periode, semuaPeriode, motoris, punyaRealisasi, 
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
-                      {b.status_bayar === "sudah" ? (
+                      {b.sumber === "migrasi" ? null : b.status_bayar === "sudah" ? (
                         <Button
                           variant="ghost"
                           size="icon"
@@ -348,7 +352,7 @@ export function TabelInsentif({ periode, semuaPeriode, motoris, punyaRealisasi, 
             <AlertDialogTitle>Generate ulang insentif {formatPeriode(periode.bulan, periode.tahun)}?</AlertDialogTitle>
             <AlertDialogDescription>
               {target === SEMUA
-                ? `${jumlahBelum.length} insentif yang belum dibayar dihitung ulang dari realisasi dan aturan terbaru.`
+                ? `${bisaDitimpa.length} insentif yang belum dibayar dihitung ulang dari realisasi dan aturan terbaru.`
                 : `Insentif ${petaMotoris.get(target)?.nama ?? ""} dihitung ulang bila belum dibayar.`}{" "}
               Yang sudah dibayar dilewati.
             </AlertDialogDescription>

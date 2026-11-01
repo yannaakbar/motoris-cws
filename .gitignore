@@ -48,3 +48,6 @@ next-env.d.ts
 /pageadmin.html
 /pagelogin.html
 /pageuser.html
+
+# Data migrasi dari Google Sheets: CSV, laporan, dan daftar password hanya lokal.
+/data-migrasi/

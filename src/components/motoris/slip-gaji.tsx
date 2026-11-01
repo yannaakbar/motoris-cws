@@ -64,10 +64,14 @@ export function SlipGajiMotoris({ slip }: { slip: BarisSlip[] }) {
                         {s.nomor_slip} · Hari kerja {s.hk_aktual} / {s.hk_target}
                       </p>
                       <RincianSlip slip={s} />
-                      <Button className="h-11 w-full" onClick={() => unduh(s.id)} disabled={sedangProses || !s.pdf_path}>
-                        {sedangProses && mengunduh === s.id ? <Loader2 className="animate-spin" /> : <Download />}
-                        {s.pdf_path ? "Unduh PDF" : "PDF belum tersedia"}
-                      </Button>
+                      {s.sumber === "migrasi" ? (
+                        <p className="text-xs text-muted-foreground">Arsip sistem lama (v1.3), tanpa PDF.</p>
+                      ) : (
+                        <Button className="h-11 w-full" onClick={() => unduh(s.id)} disabled={sedangProses || !s.pdf_path}>
+                          {sedangProses && mengunduh === s.id ? <Loader2 className="animate-spin" /> : <Download />}
+                          {s.pdf_path ? "Unduh PDF" : "PDF belum tersedia"}
+                        </Button>
+                      )}
                     </div>
                   )}
                 </li>

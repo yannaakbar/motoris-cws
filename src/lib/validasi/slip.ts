@@ -5,7 +5,7 @@ export type StatusSlip = "draft" | "final" | "dibayar";
 export const LABEL_STATUS_SLIP: Record<StatusSlip, string> = { draft: "Draft", final: "Final", dibayar: "Dibayar" };
 
 export const KOLOM_SLIP =
-  "id, karyawan_id, bulan, tahun, nomor, nomor_slip, insentif_id, hk_target, hk_aktual, hk_target_manual, hk_aktual_manual, gaji_pokok, uang_bensin, uang_makan, tunjangan_tetap, insentif, total_penerimaan, pph21, bpjs_tk, bpjs_kes, jaminan, biaya_transfer, total_potongan, diterima, status, final_pada, dibayar_pada, pdf_path, nama, id_karyawan, jabatan, dso, bank, status_karyawan, tgl_mulai, tgl_selesai, tanggal_bayar, hk_target_periode, persen_bpjs_tk, persen_bpjs_kes, peringatan" as const;
+  "id, karyawan_id, bulan, tahun, nomor, nomor_slip, insentif_id, hk_target, hk_aktual, hk_target_manual, hk_aktual_manual, gaji_pokok, uang_bensin, uang_makan, tunjangan_tetap, insentif, total_penerimaan, pph21, bpjs_tk, bpjs_kes, jaminan, biaya_transfer, total_potongan, diterima, status, final_pada, dibayar_pada, pdf_path, nama, id_karyawan, jabatan, dso, bank, status_karyawan, tgl_mulai, tgl_selesai, tanggal_bayar, hk_target_periode, persen_bpjs_tk, persen_bpjs_kes, peringatan, sumber" as const;
 
 /** Baris v_slip_gaji. persen_bpjs_* dan peringatan null untuk motoris. */
 export type BarisSlip = {
@@ -37,6 +37,8 @@ export type BarisSlip = {
   final_pada: string | null;
   dibayar_pada: string | null;
   pdf_path: string | null;
+  /** migrasi = arsip v1.3 dari sheet: hanya-baca, tanpa PDF. */
+  sumber: "sistem" | "migrasi";
   nama: string;
   id_karyawan: string | null;
   jabatan: string | null;

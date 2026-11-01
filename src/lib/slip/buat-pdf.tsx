@@ -73,6 +73,7 @@ export async function simpanPdfSlip(supabase: Klien, id: string): Promise<{ ok: 
     const hasil = await renderPdfSlip(supabase, id);
     if (!hasil) return { ok: false, pesan: "Slip tidak ditemukan" };
     if (hasil.slip.status !== "dibayar") return { ok: false, pesan: "PDF hanya dibuat untuk slip yang sudah dibayar" };
+    if (hasil.slip.sumber === "migrasi") return { ok: false, pesan: "Slip arsip v1.3 tidak punya PDF" };
     const path = pathPdfSlip(hasil.slip);
     const unggah = await supabase.storage.from(BUCKET_SLIP).upload(path, hasil.pdf, { contentType: "application/pdf", upsert: true });
     if (unggah.error) throw new Error(unggah.error.message);

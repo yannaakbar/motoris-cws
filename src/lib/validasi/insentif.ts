@@ -34,7 +34,7 @@ export const LABEL_KOMPONEN: Record<KomponenInsentif, string> = {
 };
 
 export const KOLOM_INSENTIF =
-  "id, periode_id, karyawan_id, status_kpi, insentif_ec_p1, insentif_ec_p2, insentif_ec_gdp, insentif_omset, insentif_call, insentif_kopi, insentif_hk, total, status_bayar, dibayar_pada, bulan, tahun, tgl_selesai, periode_selesai, status_kpi_sekarang, kedaluwarsa, status_slip" as const;
+  "id, periode_id, karyawan_id, status_kpi, insentif_ec_p1, insentif_ec_p2, insentif_ec_gdp, insentif_omset, insentif_call, insentif_kopi, insentif_hk, total, status_bayar, dibayar_pada, bulan, tahun, tgl_selesai, periode_selesai, status_kpi_sekarang, kedaluwarsa, status_slip, sumber" as const;
 
 export type BarisInsentif = Record<KomponenInsentif, number> & {
   id: string;
@@ -51,6 +51,8 @@ export type BarisInsentif = Record<KomponenInsentif, number> & {
   status_kpi_sekarang: StatusKpi | null;
   kedaluwarsa: boolean | null;
   status_slip: "draft" | "final" | "dibayar" | null;
+  /** migrasi = arsip v1.3 dari sheet: hanya-baca, status bayar hanya berubah lewat slip gaji. */
+  sumber: "sistem" | "migrasi";
 };
 
 /** Hasil generate_insentif. */

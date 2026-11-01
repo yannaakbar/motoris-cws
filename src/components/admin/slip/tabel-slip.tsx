@@ -87,7 +87,7 @@ export function TabelSlip({ bulan, tahun, periode, baris, motoris, adaParameter,
   const [sedangProses, mulai] = useTransition();
 
   const sudahAda = useMemo(() => new Set(baris.map((b) => b.karyawan_id)), [baris]);
-  const pilihan = baris.filter((b) => dipilih.has(b.id));
+  const pilihan = baris.filter((b) => dipilih.has(b.id) && b.sumber !== "migrasi");
   const pilihanDraft = pilihan.filter((b) => b.status === "draft");
   const pilihanFinal = pilihan.filter((b) => b.status === "final");
   const jumlahStatus = (s: StatusSlip) => baris.filter((b) => b.status === s);
@@ -331,7 +331,12 @@ export function TabelSlip({ bulan, tahun, periode, baris, motoris, adaParameter,
             {baris.map((b) => (
               <TableRow key={b.id}>
                 <TableCell>
-                  <Checkbox aria-label={`Pilih ${b.nama}`} checked={dipilih.has(b.id)} onCheckedChange={(c) => ubahPilih(b.id, c === true)} />
+                  <Checkbox
+                    aria-label={`Pilih ${b.nama}`}
+                    checked={dipilih.has(b.id) && b.sumber !== "migrasi"}
+                    disabled={b.sumber === "migrasi"}
+                    onCheckedChange={(c) => ubahPilih(b.id, c === true)}
+                  />
                 </TableCell>
                 <TableCell>
                   <button type="button" className="text-left font-medium hover:underline" onClick={() => setDialog({ jenis: "rincian", slip: b })}>
@@ -359,7 +364,13 @@ export function TabelSlip({ bulan, tahun, periode, baris, motoris, adaParameter,
                     {LABEL_STATUS_SLIP[b.status]}
                   </Badge>
                   {b.status === "dibayar" && <div className="text-xs text-muted-foreground">{formatTanggal(b.dibayar_pada)}</div>}
-                  {b.status === "dibayar" && !b.pdf_path && <div className="text-xs text-destructive">PDF belum ada</div>}
+                  {b.sumber === "migrasi" ? (
+                    <Badge variant="secondary" className="mt-1" title="Diimpor dari sheet v1.3 apa adanya; hanya-baca">
+                      Arsip v1.3 · tanpa PDF
+                    </Badge>
+                  ) : (
+                    b.status === "dibayar" && !b.pdf_path && <div className="text-xs text-destructive">PDF belum ada</div>
+                  )}
                 </TableCell>
                 <TableCell className="max-w-72">
                   {b.peringatan?.length ? (
@@ -387,12 +398,16 @@ export function TabelSlip({ bulan, tahun, periode, baris, motoris, adaParameter,
                         <FileText />
                         Rincian
                       </DropdownMenuItem>
+                      {b.sumber !== "migrasi" && (
                       <DropdownMenuItem asChild>
                         <a href={`/admin/slip-gaji/pratinjau/${b.id}`} target="_blank" rel="noopener">
                           <Eye />
                           Pratinjau PDF
                         </a>
                       </DropdownMenuItem>
+                      )}
+                      {b.sumber !== "migrasi" && (
+                      <>
                       {b.status === "draft" && (
                         <DropdownMenuItem onSelect={() => bukaUbah(b)}>
                           <Pencil />
@@ -429,6 +444,8 @@ export function TabelSlip({ bulan, tahun, periode, baris, motoris, adaParameter,
                           <Trash2 />
                           Hapus draft
                         </DropdownMenuItem>
+                      )}
+                      </>
                       )}
                     </DropdownMenuContent>
                   </DropdownMenu>
