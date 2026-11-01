@@ -1,5 +1,4 @@
 import { formatRupiah, formatTanggalPanjang } from "@/lib/format";
-import { keteranganSetoran } from "@/lib/laporan/setoran";
 import { JUDUL_SETORAN, labelPecahan, type DataSetoran } from "@/lib/validasi/laporan";
 
 const formatWaktu = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" });
@@ -14,8 +13,8 @@ export const CSS_CETAK_SETORAN = `
 `;
 
 // Lebar kolom per salinan (total 93 mm dari 194 mm area cetak; 8 mm untuk garis potong):
-// No ±7%, Nama ±37%, Nominal ±33% (judul "Nominal Penjualan" 9 pt tebal butuh ±31 mm), Ket. ±23%.
-const KOLOM = ["6.5mm", "34mm", "31mm", "21.5mm"];
+// No ±7%, Nama ±59%, Nominal ±34% (judul "Nominal Penjualan" 9 pt tebal butuh ±31 mm).
+const KOLOM = ["6.5mm", "55mm", "31.5mm"];
 
 // Garis tabel: 1px hitam solid, dipasang per sel agar tidak menyeberangi garis potong.
 const SEL = "border border-solid border-black px-1 py-0.5";
@@ -120,12 +119,12 @@ export function LembarSetoran({ d }: { d: DataSetoran }) {
       </colgroup>
       <thead>
         <Kembar>
-          <th colSpan={4} className="pb-0.5 text-center text-[11pt] font-bold tracking-wide uppercase">
+          <th colSpan={3} className="pb-0.5 text-center text-[11pt] font-bold tracking-wide uppercase">
             {JUDUL_SETORAN[d.jenis]}
           </th>
         </Kembar>
         <Kembar>
-          <th colSpan={4} className="pb-1.5 font-normal">
+          <th colSpan={3} className="pb-1.5 font-normal">
             <div className="flex justify-between gap-2 text-left">
               <span>Tanggal: {formatTanggalPanjang(d.tanggal)}</span>
               <span className="text-right">PGL: {d.nama_pgl || "................"}</span>
@@ -136,7 +135,6 @@ export function LembarSetoran({ d }: { d: DataSetoran }) {
           <th className={judul}>No</th>
           <th className={judul}>Nama Motoris</th>
           <th className={judul}>Nominal Penjualan</th>
-          <th className={judul}>Ket.</th>
         </Kembar>
       </thead>
       <tbody>
@@ -145,7 +143,6 @@ export function LembarSetoran({ d }: { d: DataSetoran }) {
             <td className={`${isi} text-center tabular-nums`}>{b.no}</td>
             <td className={`${isi} break-words`}>{b.nama}</td>
             <td className={`${isi} text-right whitespace-nowrap tabular-nums`}>{formatRupiah(b.nominal)}</td>
-            <td className={`${isi} break-words`}>{keteranganSetoran(b, d.jenis)}</td>
           </Kembar>
         ))}
         {barisTotal(d).map(([label, nilai, tebal]) => (
@@ -154,11 +151,10 @@ export function LembarSetoran({ d }: { d: DataSetoran }) {
               {label}
             </td>
             <td className={`${SEL} text-right whitespace-nowrap tabular-nums ${tebal ? "font-bold" : ""}`}>{formatRupiah(nilai)}</td>
-            <td className={SEL} />
           </Kembar>
         ))}
         <Kembar>
-          <td colSpan={4} className="p-0 pt-2 align-top">
+          <td colSpan={3} className="p-0 pt-2 align-top">
             <Penutup d={d} />
           </td>
         </Kembar>
