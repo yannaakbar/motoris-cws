@@ -82,7 +82,8 @@ export async function perbaruiSesi(request: NextRequest) {
   if (diHalamanLogin || path === "/") {
     return alihkan(beranda);
   }
-  if (path.startsWith("/admin") && sesi.role !== "admin") {
+  // /cetak = halaman cetak laporan admin (tanpa sidebar).
+  if ((path.startsWith("/admin") || path.startsWith("/cetak")) && sesi.role !== "admin") {
     return alihkan(beranda);
   }
   if (path.startsWith("/motoris") && sesi.role !== "motoris") {

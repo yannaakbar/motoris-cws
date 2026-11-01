@@ -56,3 +56,9 @@ export function hariLibur(tanggal: string): boolean {
 export function hariIniJakarta(): string {
   return formatTglJakarta.format(new Date());
 }
+
+/** "2026-10-30" → "30 Oktober 2026" (kop cetak). */
+export function formatTanggalPanjang(tanggal: string): string {
+  const [t, b, h] = tanggal.split("-").map(Number);
+  return `${h} ${NAMA_BULAN[b - 1]} ${t}`;
+}

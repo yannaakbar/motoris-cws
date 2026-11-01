@@ -37,6 +37,8 @@ type Props = {
   /** Admin: alasan wajib diisi. */
   butuhAlasan?: boolean;
   labelKirim?: string;
+  /** Motoris: rekap tanggal ini dikunci admin (keputusan No. 25). Server tetap menolak. */
+  terkunci?: boolean;
   kirim: (data: DataRekap, alasan: string) => Promise<HasilAksi>;
   onBerhasil?: () => void;
 };
@@ -99,7 +101,7 @@ function FieldAngkaInput({
   );
 }
 
-export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelKirim = "Kirim rekap", kirim, onBerhasil }: Props) {
+export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelKirim = "Kirim rekap", terkunci = false, kirim, onBerhasil }: Props) {
   const [isian, setIsian] = useState<IsianRekap>(() => (awal ? dataKeIsian(awal) : ISIAN_KOSONG));
   const [alasan, setAlasan] = useState("");
   const [draftDari, setDraftDari] = useState<string | null>(null);
@@ -352,7 +354,7 @@ export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelK
         </Alert>
       )}
 
-      <Button type="submit" className="h-12 w-full text-base" disabled={sedangKirim}>
+      <Button type="submit" className="h-12 w-full text-base" disabled={sedangKirim || terkunci}>
         {sedangKirim ? <Loader2 className="animate-spin" /> : <Send />}
         {labelKirim}
       </Button>

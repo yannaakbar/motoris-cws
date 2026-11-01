@@ -2157,4 +2157,288 @@ select pg_temp.cek((select count(*) from v_slip_gaji) = 1
   'Motoris lain hanya melihat slip miliknya');
 commit;
 
+-- 21. Laporan, cetak setoran & kunci rekap, cetak stok, rekap harian (0022)
+-- "Hari ini" dipatok Jumat 5 Feb 2027 (tidak ada periode KPI Februari 2027). Senin 1 Feb 2027, Sabtu 6 Feb 2027.
+-- Data: motoris Gani (…101), Hana (…102), Iwan (…103); produk uji UJF (rokok flat, isi 200), UJN (rokok non-flat,
+-- isi 200, harga 25.000), UJT (rokok, hanya penambahan), UJK (Gonusa renteng), UJX (rokok nonaktif). Produk N+ = UJF.
+set uji.hari_ini = '2027-02-05';
+insert into auth.users (id, email, raw_app_meta_data) values
+ ('00000000-0000-0000-0000-000000000101', 'gani@cws.test', '{"role":"motoris","nama":"Gani","id_karyawan":"KRY101"}'),
+ ('00000000-0000-0000-0000-000000000102', 'hana@cws.test', '{"role":"motoris","nama":"Hana","id_karyawan":"KRY102"}'),
+ ('00000000-0000-0000-0000-000000000103', 'iwan@cws.test', '{"role":"motoris","nama":"Iwan","id_karyawan":"KRY103"}');
+insert into produk (kode, nama, nama_cetak, kategori, satuan, isi_per_bal, is_flat, flat_per_motoris, urutan, is_active) values
+ ('UJF', 'UJI FLAT',     'UJI FLAT 12', 'rokok',  'bks',     200,  true,  10,   901, true),
+ ('UJN', 'UJI NONFLAT',  null,          'rokok',  'bks',     200,  false, null, 902, true),
+ ('UJT', 'UJI TAMBAH',   null,          'rokok',  'bks',     null, false, null, 903, true),
+ ('UJK', 'UJI KOPI',     null,          'gonusa', 'renteng', null, false, null, 904, true),
+ ('UJX', 'UJI NONAKTIF', null,          'rokok',  'bks',     200,  false, null, 905, false);
+insert into produk_harga (produk_id, harga, berlaku_mulai)
+select id, case kode when 'UJN' then 25000 when 'UJK' then 15000 else 10000 end, '2027-01-01'
+from produk where kode in ('UJF', 'UJN', 'UJT', 'UJK', 'UJX');
+update setting_umum set produk_nplus_id = (select id from produk where kode = 'UJF'), nama_pgl = 'Pak PGL' where id = 1;
+
+create or replace function pg_temp.pid(p_kode text) returns uuid language sql as $$
+  select id from public.produk where kode = p_kode;
+$$;
+-- p_items: 'KODE:ec:qty,...'
+create or replace function pg_temp.rekap21(p_call int, p_items text, p_tunai bigint default 0, p_transfer bigint default 0,
+                                           p_biaya bigint default 0, p_nplus int default 0)
+returns jsonb language sql as $$
+  select jsonb_build_object('call', p_call, 'ec_p1', 0, 'ec_p2', 0, 'nplus', p_nplus,
+    'tunai_gonusa', p_tunai, 'transfer', p_transfer, 'biaya', p_biaya,
+    'items', coalesce((
+      select jsonb_agg(jsonb_build_object('produk_id', p.id, 'ec', split_part(x, ':', 2)::int, 'qty', split_part(x, ':', 3)::int))
+      from unnest(string_to_array(nullif(p_items, ''), ',')) x
+      join public.produk p on p.kode = split_part(x, ':', 1)), '[]'::jsonb));
+$$;
+create or replace function pg_temp.baris_stok(p_data jsonb, p_bagian text, p_kode text) returns jsonb language sql as $$
+  select e from jsonb_array_elements(p_data -> p_bagian) e where e ->> 'kode' = p_kode;
+$$;
+create or replace function pg_temp.id_cetak_terakhir(p_tanggal date, p_jenis text) returns uuid language sql as $$
+  select id from public.cetak_setoran where tanggal = p_tanggal and jenis = p_jenis order by urut desc limit 1;
+$$;
+
+-- Bon (admin): 1 Feb UJN 200 (Gani, Hana); 2 Feb UJF 10 (3 motoris, Iwan lalu diubah 0), UJN 10 (Gani, Hana),
+-- UJK 4 (Gani), penambahan Gani UJF 5, UJN 5, UJT 7 (tanpa bon awal); 5 Feb UJN 50 (Gani).
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.generate_bon_awal('2027-02-01', jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJN'), 'qty', 200)),
+  array['00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000102']::uuid[]);
+select public.generate_bon_awal('2027-02-02', jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJF'), 'qty', 10)),
+  array['00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-000000000103']::uuid[]);
+select public.generate_bon_awal('2027-02-02', jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJN'), 'qty', 10)),
+  array['00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-000000000102']::uuid[]);
+select public.generate_bon_awal('2027-02-02', jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJK'), 'qty', 4)),
+  array['00000000-0000-0000-0000-000000000101']::uuid[]);
+select public.simpan_bon_karyawan('2027-02-02', '00000000-0000-0000-0000-000000000103',
+  jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJF'), 'bon_awal', 0)));
+select public.simpan_bon_karyawan('2027-02-02', '00000000-0000-0000-0000-000000000101', jsonb_build_array(
+  jsonb_build_object('produk_id', pg_temp.pid('UJF'), 'penambahan', 5),
+  jsonb_build_object('produk_id', pg_temp.pid('UJN'), 'penambahan', 5),
+  jsonb_build_object('produk_id', pg_temp.pid('UJT'), 'penambahan', 7)));
+select public.simpan_sisa_pembawaan('2027-02-02', jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJF'), 'qty', 10)));
+select public.generate_bon_awal('2027-02-05', jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('UJN'), 'qty', 50)),
+  array['00000000-0000-0000-0000-000000000101']::uuid[]);
+commit;
+
+-- Rekap lampau (fungsi inti, superuser). 1 Feb: Gani UJN 120 × 25.000 = 3.000.000 (transfer 100.000, biaya 15.000,
+-- tunai Gonusa 300.000); Hana UJN 80 × 25.000 = 2.000.000 (tunai Gonusa 200.000). 2 Feb: Gani UJF 12 + N+ 3.
+select public._simpan_rekap('00000000-0000-0000-0000-000000000101', '2027-02-01', pg_temp.rekap21(10, 'UJN:5:120', 300000, 100000, 15000));
+select public._simpan_rekap('00000000-0000-0000-0000-000000000102', '2027-02-01', pg_temp.rekap21(8, 'UJN:4:80', 200000));
+select public._simpan_rekap('00000000-0000-0000-0000-000000000101', '2027-02-02', pg_temp.rekap21(5, 'UJF:3:12', 0, 0, 0, 3));
+
+-- Setoran (admin)
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek((select (r ->> 'sub_total', r ->> 'total_transfer', r ->> 'net_setoran', r ->> 'total_biaya',
+                            r ->> 'jumlah_fisik', r ->> 'uang_kertas', r ->> 'total_pecahan', r ->> 'selisih_pecahan')
+                         = ('5000000', '100000', '4900000', '15000', '4885000', '4883000', '4850000', '33000')
+                    from (select public.pratinjau_setoran('2027-02-01', 'rokok', 2000, '{"100000": 4800000, "50000": 50000}') r) x),
+  'Pratinjau setoran rokok: Sub Total 5.000.000, Net 4.900.000, Fisik 4.885.000, Kertas 4.883.000, selisih pecahan 33.000');
+select pg_temp.cek(not exists (select 1 from kunci_rekap where tanggal = '2027-02-01')
+               and not exists (select 1 from cetak_setoran where tanggal = '2027-02-01'),
+  'Pratinjau tidak menyimpan dan tidak mengunci');
+select pg_temp.cek((select (r -> 'rincian_pecahan') = '[{"nominal": 100000, "rp": 4800000, "lembar": 48}, {"nominal": 50000, "rp": 50000, "lembar": 1}]'::jsonb
+                       and (r ->> 'nama_pgl') = 'Pak PGL'
+                       and (r ->> 'berubah')::boolean = false
+                    from (select public.catat_cetak_setoran('2027-02-01', 'rokok', 2000, '{"100000": 4800000, "50000": 50000}') r) x),
+  'Cetak rokok: 100.000 → 48 lembar, 50.000 → 1 lembar; nama PGL dari setting; belum berubah');
+select pg_temp.cek((select (sub_total, net_setoran, jumlah_fisik, uang_kertas, uang_logam, selisih_pecahan)
+                         = (5000000::bigint, 4900000::bigint, 4885000::bigint, 4883000::bigint, 2000::bigint, 33000::bigint)
+                    from cetak_setoran where tanggal = '2027-02-01' and jenis = 'rokok')
+               and (select terkunci from kunci_rekap where tanggal = '2027-02-01'),
+  'Cetak rokok tersimpan di riwayat (snapshot angka) dan mengunci tanggal');
+select pg_temp.cek((select (e ->> 'nominal', e ->> 'transfer', e ->> 'biaya', e ->> 'ada_rekap') = ('3000000', '100000', '15000', 'true')
+                    from cetak_setoran c, jsonb_array_elements(c.baris) e
+                    where c.tanggal = '2027-02-01' and c.jenis = 'rokok' and e ->> 'karyawan_id' = '00000000-0000-0000-0000-000000000101')
+               and (select (e ->> 'nominal', e ->> 'ada_rekap') = ('0', 'false')
+                    from cetak_setoran c, jsonb_array_elements(c.baris) e
+                    where c.tanggal = '2027-02-01' and c.jenis = 'rokok' and e ->> 'karyawan_id' = '00000000-0000-0000-0000-000000000103'),
+  'Baris setoran: Gani 3.000.000 (transfer 100.000, biaya 15.000); Iwan belum rekap = 0');
+select pg_temp.cek((select (r ->> 'sub_total', r ->> 'total_transfer', r ->> 'net_setoran', r ->> 'total_biaya', r ->> 'jumlah_fisik', r ->> 'uang_kertas')
+                         = ('500000', '0', '500000', '0', '500000', '500000')
+                    from (select public.catat_cetak_setoran('2027-02-01', 'kopi', 0, null) r) x),
+  'Setoran kopi: Sub Total = tunai Gonusa 300.000 + 200.000; Net = Sub Total (transfer & biaya 0)');
+select pg_temp.harus_gagal($$select public.pratinjau_setoran('2027-02-01', 'rokok', 0, '{"50000": 70000}')$$,
+  'Pecahan 50000: Rp 70000 bukan kelipatan 50000', 'Pecahan bukan kelipatan nominal ditolak');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-01', 'rokok', 0, '{"20000": 20000}')$$,
+  'Pecahan 20000 tidak dikenal%', 'Pecahan di luar 100.000/50.000 ditolak');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-01', 'rokok', 0, '{"100000": -100000}')$$,
+  '%bilangan bulat%', 'Pecahan negatif ditolak');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-01', 'rokok', 5000000, null)$$,
+  'Uang logam melebihi%', 'Uang logam > Jumlah Fisik ditolak');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-06', 'rokok', 0, null)$$,
+  '%Sabtu/Minggu%', 'Cetak setoran hari Sabtu ditolak');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-08', 'kopi', 0, null)$$,
+  '%akan datang%', 'Cetak setoran tanggal yang akan datang ditolak');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-01', 'gonusa', 0, null)$$,
+  'Jenis setoran tidak valid', 'Jenis setoran selain rokok/kopi ditolak');
+select pg_temp.cek((select count(*) from cetak_setoran where tanggal = '2027-02-01') = 2
+               and (select count(*) from audit_log where tabel = 'cetak_setoran' and aksi = 'INSERT') = 2
+               and exists (select 1 from audit_log where tabel = 'kunci_rekap' and record_id = '2027-02-01' and aksi = 'INSERT'),
+  'Cetak gagal tidak tersimpan; cetak & kunci tercatat di audit');
+commit;
+
+-- Kunci rekap hari ini (keputusan No. 25): kopi tidak mengunci; rokok mengunci; admin tetap bisa koreksi;
+-- buka kunci → motoris bisa lagi; cetak ulang mengunci lagi.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000101';
+select public.simpan_rekap_harian(pg_temp.rekap21(5, 'UJN:1:10', 50000));
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.catat_cetak_setoran('2027-02-05', 'kopi', 0, null);
+select pg_temp.cek(public.status_kunci_rekap('2027-02-05') ->> 'terkunci' = 'false', 'Cetak kopi tidak mengunci rekap');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000101';
+select public.simpan_rekap_harian(pg_temp.rekap21(5, 'UJN:1:12', 50000));
+select pg_temp.cek(public.status_kunci_rekap() ->> 'terkunci' = 'false', 'Motoris: setelah cetak kopi rekap masih bisa disimpan');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.catat_cetak_setoran('2027-02-05', 'rokok', 0, null);
+select pg_temp.cek((select (r ->> 'rokok_berubah')::boolean = false and (r -> 'kunci' ->> 'terkunci')::boolean
+                    from (select public.info_setoran('2027-02-05') r) x),
+  'Cetak rokok mengunci; info setoran: belum berubah');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000101';
+select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.rekap21(5, 'UJN:1:13', 50000))$$,
+  'Setoran hari ini sudah dicetak admin, hubungi admin untuk perubahan', 'Motoris ditolak simpan rekap setelah cetak rokok');
+select pg_temp.cek((public.status_kunci_rekap() ->> 'terkunci')::boolean, 'Motoris membaca status terkunci');
+select pg_temp.cek((select call from rekap_harian where karyawan_id = '00000000-0000-0000-0000-000000000101'
+                    and tanggal = '2027-02-05' and dihapus_pada is null) = 5
+               and pg_temp.sisa('00000000-0000-0000-0000-000000000101', 'UJN', '2027-02-05') = 38,
+  'Rekap motoris tetap versi sebelum dikunci (UJN 12, sisa 38)');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.koreksi_rekap('00000000-0000-0000-0000-000000000101', '2027-02-05', pg_temp.rekap21(6, 'UJN:1:15', 50000), 'Salah input QTY');
+select pg_temp.cek(pg_temp.sisa('00000000-0000-0000-0000-000000000101', 'UJN', '2027-02-05') = 35
+               and (public.info_setoran('2027-02-05') ->> 'rokok_berubah')::boolean
+               and (public.ambil_cetak_setoran(pg_temp.id_cetak_terakhir('2027-02-05', 'rokok')) ->> 'berubah')::boolean
+               and not (public.ambil_cetak_setoran(pg_temp.id_cetak_terakhir('2027-02-05', 'kopi')) ->> 'berubah')::boolean,
+  'Admin tetap bisa koreksi tanggal terkunci → cetakan rokok ditandai berubah (kopi tidak, tunai sama)');
+select pg_temp.harus_gagal($$select public.buka_kunci_rekap('2027-02-05', ' ')$$, 'Alasan wajib%', 'Buka kunci tanpa alasan ditolak');
+select public.buka_kunci_rekap('2027-02-05', 'Perlu koreksi motoris');
+select pg_temp.harus_gagal($$select public.buka_kunci_rekap('2027-02-05', 'Lagi')$$, '%tidak sedang terkunci', 'Buka kunci tanggal yang tidak terkunci ditolak');
+select pg_temp.cek((select (alasan, data_lama ->> 'terkunci', data_baru ->> 'terkunci') = ('Perlu koreksi motoris', 'true', 'false')
+                    from audit_log where tabel = 'kunci_rekap' and record_id = '2027-02-05' and aksi = 'UPDATE'
+                    order by waktu desc limit 1)
+               and not (public.info_setoran('2027-02-05') ->> 'rokok_berubah')::boolean,
+  'Buka kunci tercatat di audit dengan alasan; peringatan tab hanya saat terkunci');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000101';
+select public.simpan_rekap_harian(pg_temp.rekap21(7, 'UJN:2:16', 50000));
+select pg_temp.cek(pg_temp.sisa('00000000-0000-0000-0000-000000000101', 'UJN', '2027-02-05') = 34, 'Setelah buka kunci motoris bisa simpan lagi');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select public.catat_cetak_setoran('2027-02-05', 'rokok', 0, null);
+select pg_temp.cek((select count(*) from cetak_setoran where tanggal = '2027-02-05' and jenis = 'rokok') = 2
+               and (select (r ->> 'rokok_berubah')::boolean = false and (r -> 'kunci' ->> 'terkunci')::boolean
+                       and jsonb_array_length(r -> 'riwayat') = 3
+                       and (r -> 'riwayat' -> 0 ->> 'berubah')::boolean = false
+                       and (r -> 'riwayat' -> 1 ->> 'berubah')::boolean
+                    from (select public.info_setoran('2027-02-05') r) x),
+  'Cetak ulang: riwayat bertambah (tidak ditimpa), mengunci lagi; cetakan lama tetap ditandai berubah');
+select pg_temp.cek((select sub_total from cetak_setoran where id = pg_temp.id_cetak_terakhir('2027-02-05', 'rokok')) = 16 * 25000,
+  'Cetak ulang memakai rekap terbaru (UJN 16 × 25.000)');
+commit;
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000101';
+select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.rekap21(7, 'UJN:2:17', 50000))$$,
+  'Setoran hari ini sudah dicetak%', 'Setelah cetak ulang motoris ditolak lagi');
+commit;
+
+-- Cetak stok 2 Feb 2027 (PRD 4.7c + keputusan No. 20). Tanpa set role (temp table), klaim admin tetap dipakai is_admin().
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+create temp table _stok21 on commit drop as select public.data_cetak_stok('2027-02-02') as d;
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'bon_awal', e ->> 'selisih_bon_awal', e ->> 'flat')
+                         = ('30', '3', '20', '10', 'true')
+                    from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJF') e),
+  'Flat: 3 motoris di-generate × 10 = Stok Awal 30 (Iwan diubah 0 tetap dihitung, penambahan 5 tidak); Σ bon awal 20, selisih 10');
+select pg_temp.cek((select (e ->> 'terjual', e ->> 'nplus', e ->> 'penjualan', e ->> 'sisa', e ->> 'sisa_pembawaan', e ->> 'label')
+                         = ('12', '3', '15', '15', '10', 'UJI FLAT 12')
+                    from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJF') e),
+  'Penjualan = terjual 12 + N+ 3 = 15; Sisa 30 − 15 = 15; Sisa Pembawaan dari bon; label nama cetak');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'flat', e ->> 'penjualan', e ->> 'sisa')
+                         = ('25', 'false', '0', '25')
+                    from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJN') e),
+  'Non-flat: Stok Awal = bon awal 10 + 10 + penambahan 5 = 25');
+select pg_temp.cek((select e ->> 'stok_awal' = '7' from _stok21, pg_temp.baris_stok(d, 'tanpa_bon_awal', 'UJT') e)
+               and (select pg_temp.baris_stok(d, 'rokok', 'UJT') is null from _stok21),
+  'Produk tanpa bon awal (hanya penambahan 7) di bagian bawah, Stok Awal = 7');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'satuan') = ('4', 'renteng') and e -> 'bawaan_pecah' = 'null'::jsonb
+                    from _stok21, pg_temp.baris_stok(d, 'gonusa', 'UJK') e),
+  'Bagian Gonusa (renteng) terpisah, tanpa pecahan bal/slop');
+select pg_temp.cek((select e -> 'bawaan_pecah' = '{"bal": 0, "slop": 3, "bks": 0}'::jsonb
+                       and e -> 'sisa_pecah' = '{"bal": 0, "slop": 1, "bks": 5}'::jsonb
+                    from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJF') e)
+               and public._pecah_bks(457, 200) = '{"bal": 2, "slop": 5, "bks": 7}'::jsonb
+               and public._pecah_bks(37, null) = '{"bal": null, "slop": 3, "bks": 7}'::jsonb,
+  'Tampilan bantu: 30 → 3 slop, 15 → 1 slop 5 bks; 457 (isi 200) → 2 bal 5 slop 7 bks');
+select pg_temp.cek((select jsonb_array_length(d -> 'rokok') = 2 from _stok21)
+               and (select jsonb_array_length(d -> 'rokok') from (select public.data_cetak_stok('2027-02-06') d) x) = 0,
+  'Hanya produk yang punya bon tanggal itu; tanggal tanpa bon kosong');
+commit;
+
+-- Rekap harian 1–7 Feb 2027
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+create temp table _rh21 on commit drop as select public.data_rekap_harian('2027-02-01', '2027-02-07') as d;
+create temp table _rh21p on commit drop as
+  select (e.p ->> 'kode') as kode, (e.n - 1)::int as idx from _rh21, jsonb_array_elements(d -> 'produk') with ordinality e(p, n);
+select pg_temp.cek((select jsonb_array_length(d -> 'tanggal') = 5
+                       and not exists (select 1 from jsonb_array_elements(d -> 'tanggal') t where t ->> 'tanggal' in ('2027-02-06', '2027-02-07'))
+                    from _rh21),
+  'Rekap harian 1–7 Feb: 5 tanggal kerja, Sabtu/Minggu dilewati');
+select pg_temp.cek(exists (select 1 from _rh21p where kode = 'UJN') and not exists (select 1 from _rh21p where kode = 'UJX')
+               and (select idx from _rh21p where kode = 'UJK') > (select max(idx) from _rh21p p join produk x on x.kode = p.kode where x.kategori = 'rokok'),
+  'Kolom produk: produk nonaktif tidak muncul; Gonusa setelah semua rokok');
+select pg_temp.cek((select (b -> 'nilai' -> (select idx from _rh21p where kode = 'UJN') ->> 'qty') = '120'
+                       and (b -> 'nilai' -> (select idx from _rh21p where kode = 'UJN') ->> 'q')::numeric = 0.60
+                       and (b -> 'nilai' -> (select idx from _rh21p where kode = 'UJN') ->> 'nominal') = '3000000'
+                       and (b ->> 'call') = '10'
+                    from _rh21, jsonb_array_elements(d -> 'tanggal') t, jsonb_array_elements(t -> 'baris') b
+                    where t ->> 'tanggal' = '2027-02-01' and b ->> 'karyawan_id' = '00000000-0000-0000-0000-000000000101'),
+  'Gani 1 Feb: UJN QTY 120, Q 120 ÷ 200 = 0,60, Nominal 3.000.000, Call 10');
+select pg_temp.cek((select (b ->> 'ada_rekap', b ->> 'call', b -> 'nilai' -> (select idx from _rh21p where kode = 'UJN') ->> 'qty') = ('false', '0', '0')
+                       and not (b -> 'nilai' -> (select idx from _rh21p where kode = 'UJK')) ? 'nominal'
+                    from _rh21, jsonb_array_elements(d -> 'tanggal') t, jsonb_array_elements(t -> 'baris') b
+                    where t ->> 'tanggal' = '2027-02-01' and b ->> 'karyawan_id' = '00000000-0000-0000-0000-000000000103'),
+  'Motoris belum rekap tampil 0; Gonusa hanya EC & QTY');
+select pg_temp.harus_gagal($$select public.data_rekap_harian('2027-01-01', '2027-03-04')$$, 'Rentang maksimal 62 hari', 'Rentang > 62 hari ditolak');
+select pg_temp.harus_gagal($$select public.data_rekap_harian('2027-02-05', '2027-02-01')$$, '%sebelum tanggal mulai', 'Tanggal selesai < mulai ditolak');
+commit;
+
+-- Motoris: tidak bisa membaca riwayat cetak/kunci atau memanggil fungsi laporan admin.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000101';
+select pg_temp.cek((select count(*) from cetak_setoran) = 0 and (select count(*) from kunci_rekap) = 0,
+  'Motoris tidak melihat cetak_setoran & kunci_rekap');
+select pg_temp.harus_gagal($$select public.catat_cetak_setoran('2027-02-05', 'rokok', 0, null)$$, 'Akses ditolak', 'Motoris tidak bisa cetak setoran');
+select pg_temp.harus_gagal($$select public.pratinjau_setoran('2027-02-05', 'rokok', 0, null)$$, 'Akses ditolak', 'Motoris tidak bisa pratinjau setoran');
+select pg_temp.harus_gagal($$select public.buka_kunci_rekap('2027-02-05', 'Saya buka')$$, 'Akses ditolak', 'Motoris tidak bisa buka kunci');
+select pg_temp.harus_gagal($$select public.info_setoran('2027-02-05')$$, 'Akses ditolak', 'Motoris tidak bisa membaca info setoran');
+select pg_temp.harus_gagal($$select public.data_cetak_stok('2027-02-02')$$, 'Akses ditolak', 'Motoris tidak bisa membaca cetak stok');
+select pg_temp.harus_gagal($$select public.data_rekap_harian('2027-02-01', '2027-02-05')$$, 'Akses ditolak', 'Motoris tidak bisa export rekap harian');
+select pg_temp.harus_gagal($$insert into public.kunci_rekap (tanggal, terkunci) values ('2027-02-04', false)$$, '%row-level security%', 'Motoris tidak bisa menulis kunci_rekap');
+commit;
+
 \echo SEMUA UJI LULUS

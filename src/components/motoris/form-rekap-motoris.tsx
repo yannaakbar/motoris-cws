@@ -10,9 +10,10 @@ type Props = {
   nplus: { id: string; nama: string; tersedia: number } | null;
   awal: DataRekap | null;
   kunciDraft: string;
+  terkunci: boolean;
 };
 
-export function FormRekapMotoris({ produk, nplus, awal, kunciDraft }: Props) {
+export function FormRekapMotoris({ produk, nplus, awal, kunciDraft, terkunci }: Props) {
   const router = useRouter();
   return (
     <FormRekap
@@ -21,6 +22,7 @@ export function FormRekapMotoris({ produk, nplus, awal, kunciDraft }: Props) {
       awal={awal}
       kunciDraft={kunciDraft}
       labelKirim={awal ? "Kirim perubahan" : "Kirim rekap"}
+      terkunci={terkunci}
       kirim={(data) => simpanRekapHarian(data)}
       onBerhasil={() => router.refresh()}
     />

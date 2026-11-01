@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CalendarDays, CalendarX2, PackageX } from "lucide-react";
+import { CalendarDays, CalendarX2, Lock, PackageX } from "lucide-react";
 import { FormRekapMotoris } from "@/components/motoris/form-rekap-motoris";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { wajibPeran } from "@/lib/auth/sesi";
@@ -41,8 +41,11 @@ export default async function HalamanRekap() {
     );
   }
 
-  const form = karyawanId ? await muatFormRekap(supabase, karyawanId, tanggal) : null;
-  if (!form) {
+  const [form, kunci] = await Promise.all([
+    karyawanId ? muatFormRekap(supabase, karyawanId, tanggal) : null,
+    supabase.rpc("status_kunci_rekap", { p_tanggal: tanggal }),
+  ]);
+  if (!form || kunci.error) {
     return (
       <div className="space-y-3">
         {judul}
@@ -53,9 +56,19 @@ export default async function HalamanRekap() {
     );
   }
 
+  // Keputusan No. 25: setelah admin mencetak setoran rokok, rekap tanggal ini terkunci.
+  const terkunci = (kunci.data as { terkunci: boolean } | null)?.terkunci ?? false;
+
   return (
     <div className="space-y-3">
       {judul}
+      {terkunci && (
+        <Alert variant="destructive">
+          <Lock />
+          <AlertTitle>Setoran hari ini sudah dicetak admin, hubungi admin untuk perubahan</AlertTitle>
+          <AlertDescription>Rekap hari ini tidak bisa diisi atau diubah lagi dari HP.</AlertDescription>
+        </Alert>
+      )}
       {!form.produk.length && (
         <Alert className="border-warning">
           <PackageX className="text-warning" />
@@ -72,6 +85,7 @@ export default async function HalamanRekap() {
         nplus={form.nplus}
         awal={form.awal}
         kunciDraft={`rekap:${karyawanId}:${tanggal}`}
+        terkunci={terkunci}
       />
     </div>
   );
