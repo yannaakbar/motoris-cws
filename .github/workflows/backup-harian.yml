@@ -1,0 +1,89 @@
+# Backup harian database Supabase (PRD §6).
+# Hasil: satu file terenkripsi backup-<tanggal WIB>.tar.gz.gpg berisi
+#   schema.sql  — skema schema public (acuan/forensik; pemulihan memakai migration)
+#   data.sql    — data-only schema public + auth (tanpa sesi/token/log GoTrue)
+# File polos TIDAK pernah diunggah; hanya hasil gpg (AES256) yang jadi artifact.
+# Cara isi secret & cara pulihkan: docs/operasional.md.
+name: Backup harian database
+
+on:
+  schedule:
+    - cron: "0 19 * * *" # 19:00 UTC = 02:00 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-harian
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PG_MAJOR: "17"
+    steps:
+      - name: Pasang pg_dump (PGDG)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq "postgresql-client-${PG_MAJOR}"
+          "/usr/lib/postgresql/${PG_MAJOR}/bin/pg_dump" --version
+
+      - name: Dump skema & data
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL}" ]; then echo "Secret SUPABASE_DB_URL belum diisi"; exit 1; fi
+          PGBIN="/usr/lib/postgresql/${PG_MAJOR}/bin"
+          mkdir -p dump
+
+          "$PGBIN/pg_dump" --dbname="$SUPABASE_DB_URL" \
+            --schema-only --schema=public --no-owner \
+            --file=dump/schema.sql
+
+          "$PGBIN/pg_dump" --dbname="$SUPABASE_DB_URL" \
+            --data-only --schema=public --schema=auth --no-owner \
+            --exclude-table-data='auth.schema_migrations' \
+            --exclude-table-data='auth.audit_log_entries' \
+            --exclude-table-data='auth.sessions' \
+            --exclude-table-data='auth.refresh_tokens' \
+            --exclude-table-data='auth.flow_state' \
+            --exclude-table-data='auth.one_time_tokens' \
+            --exclude-table-data='auth.mfa_challenges' \
+            --file=dump/data.sql
+
+          # Gagal bila dump kosong atau tabel inti tidak ada.
+          grep -q 'COPY public.profiles' dump/data.sql
+          grep -q 'COPY auth.users' dump/data.sql
+          ls -l dump
+
+      - name: Enkripsi (gpg AES256)
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BACKUP_PASSPHRASE}" ]; then echo "Secret BACKUP_PASSPHRASE belum diisi"; exit 1; fi
+          NAMA="backup-$(TZ=Asia/Jakarta date +%Y-%m-%d_%H%M)"
+          tar -czf "$NAMA.tar.gz" -C dump schema.sql data.sql
+          printf '%s' "$BACKUP_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 --symmetric --cipher-algo AES256 \
+            --output "$NAMA.tar.gz.gpg" "$NAMA.tar.gz"
+          # Hapus file polos sebelum unggah.
+          shred -u "$NAMA.tar.gz" dump/schema.sql dump/data.sql
+          mkdir -p hasil && mv "$NAMA.tar.gz.gpg" hasil/
+          echo "NAMA=$NAMA" >> "$GITHUB_ENV"
+          ls -l hasil
+
+      - name: Simpan artifact (30 hari)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAMA }}
+          path: hasil/*.gpg
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
