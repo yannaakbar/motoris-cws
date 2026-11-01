@@ -84,7 +84,7 @@ function Penutup({ d }: { d: DataSetoran }) {
       <div className="grid grid-cols-2 gap-4 pt-4 text-center">
         <div>
           <div>Dibuat oleh</div>
-          <div className="mt-10 border-t border-black pt-px">{d.nama_pgl || "PGL/Admin"}</div>
+          <div className="mt-10 border-t border-black pt-px">{d.nama_pgl || " "}</div>
           <div>PGL/Admin</div>
         </div>
         <div>
