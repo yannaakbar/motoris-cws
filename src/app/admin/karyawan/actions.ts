@@ -1,16 +1,18 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { unstable_rethrow } from "next/navigation";
 import { PESAN_GALAT_SISTEM } from "@/lib/auth/konstanta";
 import { buatPasswordSementara } from "@/lib/auth/password-sementara";
-import { wajibPeran } from "@/lib/auth/sesi";
+import { cekPeranAksi } from "@/lib/auth/sesi";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { galatPerField, type GalatField } from "@/lib/validasi/auth";
 import { skemaIdProfil, skemaKaryawan, type DataKaryawan, type InputKaryawan } from "@/lib/validasi/karyawan";
 
+// info = berhasil dengan catatan (ditampilkan sebagai toast info, bukan sukses).
 export type HasilAksiKaryawan =
-  | { ok: true; pesan: string; passwordSementara?: string }
+  | { ok: true; pesan: string; passwordSementara?: string; info?: boolean }
   | { ok: false; pesan: string; galat?: GalatField };
 
 const PATH = "/admin/karyawan";
@@ -23,6 +25,7 @@ const PESAN = {
   idAtauEmailDipakai: "ID karyawan atau email sudah dipakai.",
   tidakDitemukan: "Karyawan tidak ditemukan.",
   profilTidakAda: "Profil karyawan tidak ditemukan. Muat ulang halaman; bila tetap terjadi, hubungi pengelola sistem.",
+  authTidakAda: "Akun login karyawan ini sudah tidak ada di sistem Auth. Hubungi pengelola sistem.",
 } as const;
 
 type ClientSesi = Awaited<ReturnType<typeof createClient>>;
@@ -43,7 +46,16 @@ function catatGalat(langkah: string, error: InfoGalat | null) {
   });
 }
 
-function galatAuth(error: { code?: string; message?: string }): HasilAksiKaryawan {
+// User Auth sudah dihapus (mis. lewat dashboard Supabase) sementara profil masih ada.
+function authTidakAda(error: { code?: string; status?: number } | null): boolean {
+  return error?.code === "user_not_found" || error?.status === 404;
+}
+
+function galatAuth(error: { code?: string; status?: number; message?: string }): HasilAksiKaryawan {
+  if (authTidakAda(error)) {
+    catatGalat("auth", error);
+    return gagal(PESAN.authTidakAda);
+  }
   if (error.code === "email_exists" || error.code === "user_already_exists" || /already.*registered/i.test(error.message ?? "")) {
     return gagal(PESAN.emailDipakai, { email: PESAN.emailDipakai });
   }
@@ -116,8 +128,7 @@ function validasi(input: InputKaryawan) {
 }
 
 // ---------- 1. Tambah ----------
-export async function tambahKaryawan(input: InputKaryawan): Promise<HasilAksiKaryawan> {
-  await wajibPeran("admin");
+async function tambah(input: InputKaryawan): Promise<HasilAksiKaryawan> {
   const { data, galat } = validasi(input);
   if (!data) return galat;
 
@@ -172,8 +183,7 @@ export async function tambahKaryawan(input: InputKaryawan): Promise<HasilAksiKar
 }
 
 // ---------- 2. Edit ----------
-export async function editKaryawan(id: string, input: InputKaryawan): Promise<HasilAksiKaryawan> {
-  await wajibPeran("admin");
+async function edit(id: string, input: InputKaryawan): Promise<HasilAksiKaryawan> {
   if (!skemaIdProfil.safeParse(id).success) return gagal(PESAN.tidakDitemukan);
   const { data, galat } = validasi(input);
   if (!data) return galat;
@@ -223,8 +233,7 @@ export async function editKaryawan(id: string, input: InputKaryawan): Promise<Ha
 }
 
 // ---------- 3. Nonaktifkan ----------
-export async function nonaktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
-  await wajibPeran("admin");
+async function nonaktifkan(id: string): Promise<HasilAksiKaryawan> {
   if (!skemaIdProfil.safeParse(id).success) return gagal(PESAN.tidakDitemukan);
 
   const supabase = await createClient();
@@ -242,20 +251,33 @@ export async function nonaktifkanKaryawan(id: string): Promise<HasilAksiKaryawan
     return gagal(PESAN_GALAT_SISTEM);
   }
 
-  const { error: errBan } = await createAdminClient().auth.admin.updateUserById(id, { ban_duration: BAN_NONAKTIF });
+  // Sesi dihapus sebelum ban agar tetap terjadi walau Auth admin API gagal/melempar.
   const { error: errSesi } = await supabase.from("sesi_aktif").delete().eq("user_id", id);
+  let errBan: InfoGalat | null = null;
+  try {
+    ({ error: errBan } = await createAdminClient().auth.admin.updateUserById(id, { ban_duration: BAN_NONAKTIF }));
+  } catch (e) {
+    errBan = { code: "auth_admin_melempar", message: e instanceof Error ? e.message : String(e) };
+  }
   revalidatePath(PATH);
 
-  if (errBan || errSesi) {
-    catatGalat("blokir login", errBan ?? errSesi);
-    return gagal(`${target.nama} sudah nonaktif, tetapi pemblokiran login belum tuntas. Ulangi dengan Aktifkan lalu Nonaktifkan.`);
+  if (errSesi) {
+    catatGalat("hapus sesi aktif", errSesi);
+    return gagal(`${target.nama} sudah nonaktif, tetapi sesi aktifnya belum terhapus. Ulangi dengan Aktifkan lalu Nonaktifkan.`);
+  }
+  if (errBan && authTidakAda(errBan)) {
+    // Tidak ada akun Auth = tidak ada yang bisa login; cukup status nonaktif di profil.
+    return { ok: true, info: true, pesan: `${target.nama} dinonaktifkan. Akun login-nya sudah tidak ada di sistem Auth, jadi tidak perlu diblokir.` };
+  }
+  if (errBan) {
+    catatGalat("blokir login", errBan);
+    return gagal(`${target.nama} sudah nonaktif dan sesinya diakhiri, tetapi pemblokiran login di Auth gagal. Ulangi dengan Aktifkan lalu Nonaktifkan.`);
   }
   return { ok: true, pesan: `${target.nama} dinonaktifkan dan langsung dikeluarkan dari aplikasi.` };
 }
 
 // ---------- 4. Aktifkan kembali ----------
-export async function aktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
-  await wajibPeran("admin");
+async function aktifkan(id: string): Promise<HasilAksiKaryawan> {
   if (!skemaIdProfil.safeParse(id).success) return gagal(PESAN.tidakDitemukan);
 
   const supabase = await createClient();
@@ -263,10 +285,7 @@ export async function aktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
   if (!target) return gagal(PESAN.tidakDitemukan);
 
   const { error: errBan } = await createAdminClient().auth.admin.updateUserById(id, { ban_duration: "none" });
-  if (errBan) {
-    catatGalat("cabut ban", errBan);
-    return gagal(PESAN_GALAT_SISTEM);
-  }
+  if (errBan) return galatAuth(errBan);
 
   const { error: errStatus } = await supabase.from("profiles").update({ status: "aktif" }).eq("id", id);
   if (errStatus) {
@@ -279,8 +298,7 @@ export async function aktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
 }
 
 // ---------- 5. Reset password ----------
-export async function resetPasswordKaryawan(id: string): Promise<HasilAksiKaryawan> {
-  await wajibPeran("admin");
+async function resetPassword(id: string): Promise<HasilAksiKaryawan> {
   if (!skemaIdProfil.safeParse(id).success) return gagal(PESAN.tidakDitemukan);
 
   const supabase = await createClient();
@@ -289,10 +307,7 @@ export async function resetPasswordKaryawan(id: string): Promise<HasilAksiKaryaw
 
   const password = buatPasswordSementara();
   const { error: errPw } = await createAdminClient().auth.admin.updateUserById(id, { password });
-  if (errPw) {
-    catatGalat("reset password", errPw);
-    return gagal(PESAN_GALAT_SISTEM);
-  }
+  if (errPw) return galatAuth(errPw);
 
   const { error: errWajib } = await supabase.from("profiles").update({ wajib_ganti_password: true }).eq("id", id);
   const { error: errSesi } = await supabase.from("sesi_aktif").delete().eq("user_id", id);
@@ -306,4 +321,39 @@ export async function resetPasswordKaryawan(id: string): Promise<HasilAksiKaryaw
       : `Password ${target.nama} direset. Sesi lamanya diakhiri.`,
     passwordSementara: password,
   };
+}
+
+// ---------- Pintu masuk Server Action ----------
+// Semua galat (termasuk yang dilempar SDK/jaringan) dikembalikan sebagai
+// { ok:false, pesan } agar klien menampilkan toast, bukan crash.
+async function aksiAdmin(langkah: string, jalankan: () => Promise<HasilAksiKaryawan>): Promise<HasilAksiKaryawan> {
+  try {
+    const akses = await cekPeranAksi("admin");
+    if (!akses.ok) return gagal(akses.pesan);
+    return await jalankan();
+  } catch (e) {
+    unstable_rethrow(e);
+    catatGalat(langkah, { code: "dilempar", message: e instanceof Error ? e.message : String(e) });
+    return gagal(PESAN_GALAT_SISTEM);
+  }
+}
+
+export async function tambahKaryawan(input: InputKaryawan): Promise<HasilAksiKaryawan> {
+  return aksiAdmin("tambah karyawan", () => tambah(input));
+}
+
+export async function editKaryawan(id: string, input: InputKaryawan): Promise<HasilAksiKaryawan> {
+  return aksiAdmin("edit karyawan", () => edit(id, input));
+}
+
+export async function nonaktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
+  return aksiAdmin("nonaktifkan karyawan", () => nonaktifkan(id));
+}
+
+export async function aktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
+  return aksiAdmin("aktifkan karyawan", () => aktifkan(id));
+}
+
+export async function resetPasswordKaryawan(id: string): Promise<HasilAksiKaryawan> {
+  return aksiAdmin("reset password", () => resetPassword(id));
 }

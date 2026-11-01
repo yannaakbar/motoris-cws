@@ -39,6 +39,20 @@ export async function wajibPeran(peran: Peran): Promise<SesiValid> {
   return sesi;
 }
 
+export const PESAN_SESI_HABIS = "Sesi habis, silakan login ulang.";
+
+// Varian wajibPeran untuk Server Action: tidak redirect, mengembalikan pesan
+// agar klien bisa menampilkannya sebagai toast.
+export async function cekPeranAksi(
+  peran: Peran,
+): Promise<{ ok: true; sesi: SesiValid } | { ok: false; pesan: string }> {
+  const sesi = await ambilSesi();
+  if (!sesiValid(sesi)) return { ok: false, pesan: PESAN_SESI_HABIS };
+  if (sesi.wajib_ganti_password) return { ok: false, pesan: "Ganti password terlebih dahulu." };
+  if (sesi.role !== peran) return { ok: false, pesan: "Anda tidak punya akses untuk aksi ini." };
+  return { ok: true, sesi };
+}
+
 // Sisa waktu sesi menurut jam server, dikirim ke PeringatanSesi.
 export function sisaSesiMs(sesi: SesiValid): number {
   return new Date(sesi.kedaluwarsa_pada).getTime() - Date.now();

@@ -3,7 +3,8 @@
 import { useState, useTransition } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { editKaryawan, tambahKaryawan } from "@/app/admin/karyawan/actions";
+import { editKaryawan, tambahKaryawan, type HasilAksiKaryawan } from "@/app/admin/karyawan/actions";
+import { PESAN_GAGAL_TERHUBUNG } from "@/lib/auth/konstanta";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -106,7 +107,12 @@ function IsiForm({ karyawan, saranId, onSelesai, onPassword }: Omit<Props, "buka
     }
     setPesan(null);
     mulai(async () => {
-      const hasil = modeEdit ? await editKaryawan(karyawan.id, nilai) : await tambahKaryawan(nilai);
+      let hasil: HasilAksiKaryawan;
+      try {
+        hasil = modeEdit ? await editKaryawan(karyawan.id, nilai) : await tambahKaryawan(nilai);
+      } catch {
+        hasil = { ok: false, pesan: PESAN_GAGAL_TERHUBUNG };
+      }
       if (!hasil.ok) {
         setPesan(hasil.pesan);
         setGalat(hasil.galat ?? {});

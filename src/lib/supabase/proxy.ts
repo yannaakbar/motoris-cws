@@ -55,6 +55,14 @@ export async function perbaruiSesi(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const userId = data?.claims?.sub;
 
+  // Server Action (POST dengan header Next-Action): klien mengharapkan respons RSC.
+  // Redirect ke /login atau 503 teks di sini membuat klien melempar
+  // "An unexpected response was received from the server". Token tetap disegarkan
+  // di atas; sesi & peran diperiksa di dalam action (cekPeranAksi / wajibPeran).
+  if (request.method === "POST" && request.headers.has("next-action")) {
+    return response;
+  }
+
   if (!userId) {
     return diHalamanLogin ? response : alihkan(PATH_LOGIN);
   }

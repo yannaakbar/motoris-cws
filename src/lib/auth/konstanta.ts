@@ -44,6 +44,8 @@ export const BERANDA: Record<Peran, string> = {
 export const PERINGATAN_SEBELUM_MS = 10 * 60 * 1000;
 
 export const PESAN_GALAT_SISTEM = "Terjadi kesalahan sistem. Silakan coba lagi.";
+// Server Action gagal di tingkat jaringan/respons (bukan galat yang dikembalikan action).
+export const PESAN_GAGAL_TERHUBUNG = "Gagal terhubung ke server. Periksa koneksi lalu coba lagi; bila berulang, muat ulang halaman.";
 
 export type InfoLogin = { pesan: string; jenis: "info" | "galat" };
 

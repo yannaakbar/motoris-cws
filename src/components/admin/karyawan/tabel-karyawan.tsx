@@ -58,6 +58,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { PESAN_GAGAL_TERHUBUNG } from "@/lib/auth/konstanta";
 import { LABEL_BANK, type BarisKaryawan } from "@/lib/validasi/karyawan";
 import { DialogFormKaryawan } from "./dialog-form-karyawan";
 import { DialogPassword, type InfoPassword } from "./dialog-password";
@@ -237,16 +238,22 @@ export function TabelKaryawan({ data, saranId }: { data: BarisKaryawan[]; saranI
     const { jenis, karyawan } = konfirmasi;
     mulai(async () => {
       let hasil: HasilAksiKaryawan;
-      if (jenis === "nonaktif") hasil = await nonaktifkanKaryawan(karyawan.id);
-      else if (jenis === "aktif") hasil = await aktifkanKaryawan(karyawan.id);
-      else hasil = await resetPasswordKaryawan(karyawan.id);
+      try {
+        if (jenis === "nonaktif") hasil = await nonaktifkanKaryawan(karyawan.id);
+        else if (jenis === "aktif") hasil = await aktifkanKaryawan(karyawan.id);
+        else hasil = await resetPasswordKaryawan(karyawan.id);
+      } catch {
+        // Jaringan putus / respons server tak terduga: jangan crash halaman.
+        hasil = { ok: false, pesan: PESAN_GAGAL_TERHUBUNG };
+      }
 
       setKonfirmasi(null);
       if (!hasil.ok) {
         toast.error(hasil.pesan);
         return;
       }
-      toast.success(hasil.pesan);
+      if (hasil.info) toast.info(hasil.pesan);
+      else toast.success(hasil.pesan);
       if (hasil.passwordSementara) {
         setInfoPassword({ nama: karyawan.nama, email: karyawan.email, password: hasil.passwordSementara });
       }
