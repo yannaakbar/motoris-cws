@@ -69,6 +69,7 @@ const dasarRokok = z.object({
     .transform((v) => (v ? Number(v) : null)),
   is_flat: z.boolean(),
   flat_per_motoris: z.string().trim().optional(),
+  flat_total_gudang: z.string().trim().optional(),
   gdp: z.boolean(),
   // Brand prioritas (keputusan No. 23): "" = bukan prioritas.
   prioritas: z
@@ -80,15 +81,21 @@ const dasarRokok = z.object({
 
 type DataDasarRokok = z.output<typeof dasarRokok>;
 
-// Flat per motoris wajib (angka ≥ 0) bila produk flat; dikosongkan bila tidak flat.
+// Flat per motoris wajib (angka ≥ 0) bila produk flat. Flat total gudang opsional (keputusan No. 32).
+// Keduanya dikosongkan bila tidak flat, agar mematikan flat tidak melanggar constraint produk_flat_total_gudang_flat.
 function rapikanFlat<T extends DataDasarRokok>(d: T, ctx: z.RefinementCtx) {
-  if (!d.is_flat) return { ...d, flat_per_motoris: null };
+  if (!d.is_flat) return { ...d, flat_per_motoris: null, flat_total_gudang: null };
   const teks = d.flat_per_motoris ?? "";
   if (!/^\d{1,5}$/.test(teks)) {
     ctx.addIssue({ code: "custom", path: ["flat_per_motoris"], message: "Flat per motoris wajib angka ≥ 0" });
     return z.NEVER;
   }
-  return { ...d, flat_per_motoris: Number(teks) };
+  const teksTotal = d.flat_total_gudang ?? "";
+  if (teksTotal !== "" && (!/^\d{1,7}$/.test(teksTotal) || Number(teksTotal) > 1_000_000)) {
+    ctx.addIssue({ code: "custom", path: ["flat_total_gudang"], message: "Flat total gudang harus angka 0–1.000.000" });
+    return z.NEVER;
+  }
+  return { ...d, flat_per_motoris: Number(teks), flat_total_gudang: teksTotal === "" ? null : Number(teksTotal) };
 }
 
 export const skemaRokok = dasarRokok.transform(rapikanFlat);
@@ -150,6 +157,7 @@ export type BarisProduk = {
   isi_per_bal: number | null;
   is_flat: boolean;
   flat_per_motoris: number | null;
+  flat_total_gudang: number | null;
   peran_kpi: PeranKpi | null;
   prioritas: "p1" | "p2" | null;
   urutan: number;
@@ -158,7 +166,7 @@ export type BarisProduk = {
 };
 
 export const KOLOM_PRODUK =
-  "id, kode, nama, nama_cetak, kategori, sub_kategori, satuan, isi_per_bal, is_flat, flat_per_motoris, peran_kpi, prioritas, urutan, is_active, harga_berlaku";
+  "id, kode, nama, nama_cetak, kategori, sub_kategori, satuan, isi_per_bal, is_flat, flat_per_motoris, flat_total_gudang, peran_kpi, prioritas, urutan, is_active, harga_berlaku";
 
 export type BarisRiwayatHarga = {
   id: string;

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const QTY_MAKS = 1_000_000;
 
-export const KOLOM_PRODUK_BON = "id, kode, nama, kategori, satuan, is_flat, flat_per_motoris, urutan" as const;
+export const KOLOM_PRODUK_BON = "id, kode, nama, kategori, satuan, is_flat, flat_per_motoris, flat_total_gudang, urutan" as const;
 export const KOLOM_STOK = "karyawan_id, produk_id, bon_awal, penambahan, terjual, nplus, koreksi, sisa" as const;
 
 export type KategoriProduk = "rokok" | "gonusa";
@@ -15,6 +15,7 @@ export type BarisProdukBon = {
   satuan: string;
   is_flat: boolean;
   flat_per_motoris: number | null;
+  flat_total_gudang: number | null;
   urutan: number;
 };
 
@@ -43,7 +44,7 @@ export type BarisPenambahan = {
 /** Pasangan karyawan-produk yang punya baris bon awal (hasil generate) pada tanggal itu. */
 export type BarisBonAwal = { karyawan_id: string; produk_id: string };
 
-export type BarisBonHarian = { produk_id: string; qty_per_motoris: number; sisa_pembawaan: number };
+export type BarisBonHarian = { produk_id: string; qty_per_motoris: number; sisa_pembawaan: number; flat_total: number | null };
 
 export const LABEL_KATEGORI: Record<KategoriProduk, string> = { rokok: "Rokok", gonusa: "Gonusa" };
 
@@ -103,7 +104,8 @@ const skemaItemQty = z.object({ produk_id: skemaId("Produk tidak valid"), qty: s
 export const skemaGenerateBon = z.object({
   tanggal: skemaTanggal,
   items: z
-    .array(skemaItemQty)
+    // flat_total tidak dikirim = baris baru pakai bawaan produk, baris lama tidak berubah; null = aturan lama (keputusan No. 32).
+    .array(skemaItemQty.extend({ flat_total: skemaQty.nullable().optional() }))
     .min(1, "Pilih minimal satu produk")
     .max(200)
     .superRefine(unik((i) => i.produk_id, "Satu produk muncul lebih dari sekali")),
@@ -145,6 +147,13 @@ export const skemaSisaPembawaan = z.object({
     .superRefine(unik((i) => i.produk_id, "Satu produk muncul lebih dari sekali")),
 });
 export type InputSisaPembawaan = z.infer<typeof skemaSisaPembawaan>;
+
+export const skemaUbahFlatTotal = z.object({
+  tanggal: skemaTanggal,
+  produk_id: skemaId("Produk tidak valid"),
+  flat_total: skemaQty.nullable(),
+});
+export type InputUbahFlatTotal = z.infer<typeof skemaUbahFlatTotal>;
 
 /** Urutkan produk: rokok dulu, lalu Gonusa; dalam kategori sesuai `urutan`. */
 export function urutkanProduk<T extends Pick<BarisProdukBon, "kategori" | "urutan" | "nama">>(daftar: T[]): T[] {

@@ -27,6 +27,7 @@ import {
   teksKeQty,
   type BarisMotorisBon,
   type BarisBonAwal,
+  type BarisBonHarian,
   type BarisProdukBon,
   type KategoriProduk,
 } from "@/lib/validasi/bon-stok";
@@ -37,17 +38,29 @@ type Props = {
   produk: BarisProdukBon[];
   motoris: BarisMotorisBon[];
   bonAwal: BarisBonAwal[];
+  bonHarian: BarisBonHarian[];
 };
 
-type IsianProduk = { pilih: boolean; qty: string };
+type IsianProduk = { pilih: boolean; qty: string; flat: string };
 
 function qtyAwal(p: BarisProdukBon): string {
   return p.is_flat && p.flat_per_motoris != null ? String(p.flat_per_motoris) : "";
 }
 
-export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Props) {
+/** Flat total awal: nilai hari itu bila barisnya sudah ada (kosong tetap kosong), selain itu bawaan produk. */
+function flatAwal(p: BarisProdukBon, harian: BarisBonHarian | undefined): string {
+  if (!p.is_flat) return "";
+  const nilai = harian ? harian.flat_total : p.flat_total_gudang;
+  return nilai != null ? String(nilai) : "";
+}
+
+export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonHarian }: Props) {
+  const flatDari = useMemo(() => {
+    const harian = new Map(bonHarian.map((b) => [b.produk_id, b]));
+    return new Map(produk.map((p) => [p.id, flatAwal(p, harian.get(p.id))]));
+  }, [produk, bonHarian]);
   const [isian, setIsian] = useState<Record<string, IsianProduk>>(() =>
-    Object.fromEntries(produk.map((p) => [p.id, { pilih: false, qty: qtyAwal(p) }])),
+    Object.fromEntries(produk.map((p) => [p.id, { pilih: false, qty: qtyAwal(p), flat: flatDari.get(p.id) ?? "" }])),
   );
   const [penerima, setPenerima] = useState<Set<string>>(() => new Set(motoris.map((m) => m.id)));
   const [konfirmasi, setKonfirmasi] = useState(false);
@@ -59,25 +72,29 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Pr
 
   const jumlahPenerima = penerima.size;
   const baris = produk.map((p) => {
-    const i = isian[p.id] ?? { pilih: false, qty: "" };
+    const i = isian[p.id] ?? { pilih: false, qty: "", flat: "" };
     const qty = teksKeQty(i.qty);
-    const galat = i.pilih ? (qty === null ? "Isi jumlah" : periksaQty(qty)) : null;
+    const flat = teksKeQty(i.flat);
+    const galatFlat = i.pilih && flat !== null ? periksaQty(flat) : null;
+    // Produk flat boleh tanpa jumlah per motoris (0) bila flat total diisi (keputusan No. 32).
+    const galat = i.pilih ? (qty === null ? (flat === null ? "Isi jumlah" : null) : periksaQty(qty)) : null;
+    const tanpaBonAwal = flat !== null && (qty ?? 0) === 0;
     let dilewati = 0;
-    if (i.pilih) for (const k of penerima) if (sudahAda.has(`${k}:${p.id}`)) dilewati++;
-    return { produk: p, isian: i, qty: qty ?? 0, galat, dilewati };
+    if (i.pilih && !tanpaBonAwal) for (const k of penerima) if (sudahAda.has(`${k}:${p.id}`)) dilewati++;
+    return { produk: p, isian: i, qty: qty ?? 0, flat, galat, galatFlat, dilewati, flatBerubah: i.flat !== (flatDari.get(p.id) ?? "") };
   });
   const dipilih = baris.filter((b) => b.isian.pilih);
-  const adaGalat = dipilih.some((b) => b.galat);
+  const adaGalat = dipilih.some((b) => b.galat || b.galatFlat);
   const totalDilewati = dipilih.reduce((n, b) => n + b.dilewati, 0);
 
   function ubah(id: string, ubahan: Partial<IsianProduk>) {
-    setIsian((s) => ({ ...s, [id]: { ...(s[id] ?? { pilih: false, qty: "" }), ...ubahan } }));
+    setIsian((s) => ({ ...s, [id]: { ...(s[id] ?? { pilih: false, qty: "", flat: "" }), ...ubahan } }));
   }
 
   function pilihKategori(kategori: KategoriProduk, pilih: boolean) {
     setIsian((s) => {
       const baru = { ...s };
-      for (const p of produk) if (p.kategori === kategori) baru[p.id] = { ...(s[p.id] ?? { qty: "" }), pilih } as IsianProduk;
+      for (const p of produk) if (p.kategori === kategori) baru[p.id] = { ...(s[p.id] ?? { qty: "", flat: "" }), pilih } as IsianProduk;
       return baru;
     });
   }
@@ -102,7 +119,8 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Pr
     mulai(async () => {
       const hasil = await generateBonAwal({
         tanggal,
-        items: dipilih.map((b) => ({ produk_id: b.produk.id, qty: b.qty })),
+        // flat_total hanya dikirim bila diubah di form, agar generate ulang tidak menimpa tanpa sengaja.
+        items: dipilih.map((b) => ({ produk_id: b.produk.id, qty: b.qty, ...(b.flatBerubah ? { flat_total: b.flat } : {}) })),
         karyawan_ids: [...penerima],
       });
       if (!hasil.ok) {
@@ -122,7 +140,8 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Pr
         <CardHeader>
           <CardTitle>Produk yang dibon</CardTitle>
           <CardDescription>
-            Jumlah per motoris. Produk flat terisi otomatis dari flat per motoris (boleh diubah). Total keluar = jumlah per orang × {jumlahPenerima} penerima.
+            Jumlah per motoris. Produk flat terisi otomatis dari flat per motoris (boleh diubah). Total keluar = jumlah per orang × {jumlahPenerima} penerima. Flat
+            total = angka total keluar gudang hari itu; bila diisi, jumlah per motoris boleh 0 (motoris mendapat stok lewat penambahan).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -145,7 +164,8 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Pr
                       </TableHead>
                       <TableHead>{LABEL_KATEGORI[kat]}</TableHead>
                       <TableHead className="w-32">Per motoris</TableHead>
-                      <TableHead className="w-32 text-right">Total keluar</TableHead>
+                      <TableHead className="w-32">Flat total</TableHead>
+                      <TableHead className="w-40 text-right">Total keluar</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -183,8 +203,34 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Pr
                             disabled={libur}
                           />
                         </TableCell>
+                        <TableCell>
+                          {b.produk.is_flat ? (
+                            <Input
+                              inputMode="numeric"
+                              value={b.isian.flat}
+                              onChange={(e) => ubah(b.produk.id, { flat: saringQty(e.target.value), pilih: true })}
+                              placeholder="—"
+                              aria-label={`Flat total ${b.produk.nama}`}
+                              aria-invalid={!!b.galatFlat}
+                              title={b.galatFlat ?? undefined}
+                              className="h-9 w-24 text-right tabular-nums"
+                              disabled={libur}
+                            />
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
                         <TableCell className="text-right font-medium tabular-nums">
-                          {b.isian.pilih && !b.galat ? formatBulat(b.qty * jumlahPenerima) : "—"}
+                          {!b.isian.pilih || b.galat || b.galatFlat ? (
+                            "—"
+                          ) : b.flat !== null ? (
+                            <>
+                              {formatBulat(b.flat)}
+                              <div className="text-xs font-normal text-muted-foreground">ke motoris {formatBulat(b.qty * jumlahPenerima)}</div>
+                            </>
+                          ) : (
+                            formatBulat(b.qty * jumlahPenerima)
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -243,7 +289,8 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal }: Pr
             {dipilih.map((b) => (
               <li key={b.produk.id} className="flex justify-between gap-2">
                 <span>{b.produk.nama}</span>
-                <span className="tabular-nums text-muted-foreground">
+                <span className="text-right tabular-nums text-muted-foreground">
+                  {b.flat !== null && <span className="font-medium text-foreground">Flat total {formatBulat(b.flat)} · </span>}
                   {formatBulat(b.qty)} × {jumlahPenerima} = <span className="font-medium text-foreground">{formatBulat(b.qty * jumlahPenerima)}</span>
                 </span>
               </li>

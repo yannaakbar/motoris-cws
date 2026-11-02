@@ -48,9 +48,18 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
                 <TableCell>
                   <div className="font-medium">{b.label}</div>
                   <div className="text-xs text-muted-foreground">
-                    {b.flat ? `Flat ${b.qty_per_motoris} × ${b.jumlah_motoris} motoris` : `Bon ${formatBulat(b.bon_awal)} + tambah ${formatBulat(b.penambahan)}`}
+                    {b.flat_total != null
+                      ? `Flat total ${formatBulat(b.flat_total)} · keluar ke motoris ${formatBulat(b.keluar_ke_motoris ?? 0)} · sisa di PGL ${formatBulat(b.sisa_di_pgl ?? 0)}`
+                      : b.flat
+                        ? `Flat ${b.qty_per_motoris} × ${b.jumlah_motoris} motoris`
+                        : `Bon ${formatBulat(b.bon_awal)} + tambah ${formatBulat(b.penambahan)}`}
                     {b.nplus > 0 && ` · N+ ${b.nplus}`} · {b.satuan}
                   </div>
+                  {(b.lebih_flat_total ?? 0) > 0 && (
+                    <Badge className="mt-1 whitespace-normal bg-warning text-warning-foreground">
+                      Lebih dari flat total: {formatBulat(b.lebih_flat_total ?? 0)} {b.satuan} (ambilan tambahan dari gudang)
+                    </Badge>
+                  )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatBulat(b.stok_awal)}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatBulat(b.penjualan)}</TableCell>
@@ -65,7 +74,7 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
                       <Pecah p={b.sisa_pecah} />
                     </TableCell>
                     <TableCell className="text-right text-sm tabular-nums">
-                      {b.flat ? (
+                      {b.flat && b.flat_total == null ? (
                         <>
                           {formatBulat(b.bon_awal)}
                           {b.selisih_bon_awal ? (
@@ -95,8 +104,9 @@ export function TabStok({ data }: { data: DataCetakStok }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Flat: Stok Awal = flat per motoris × jumlah motoris yang di-generate (penambahan tidak dihitung). Non-flat: bon awal + penambahan. Penjualan = terjual +
-          N+. Kolom kanan hanya tampilan bantu, tidak dicetak.
+          Flat total terisi: Stok Awal = flat total, atau bon awal + penambahan bila lebih besar. Flat lain: Stok Awal = flat per motoris × jumlah motoris yang
+          di-generate (penambahan tidak dihitung). Non-flat: bon awal + penambahan. Penjualan = terjual + N+. Keterangan flat total dan kolom kanan hanya tampilan
+          bantu, tidak dicetak.
         </p>
         {!kosong && (
           <Button asChild size="sm">

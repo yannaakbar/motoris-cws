@@ -34,6 +34,7 @@ function nilaiAwal(p: BarisProduk | null, urutan: number, hariIni: string): Inpu
     isi_per_bal: p?.isi_per_bal === 200 ? "200" : p?.isi_per_bal === 100 ? "100" : "",
     is_flat: p?.is_flat ?? false,
     flat_per_motoris: p?.flat_per_motoris != null ? String(p.flat_per_motoris) : "",
+    flat_total_gudang: p?.flat_total_gudang != null ? String(p.flat_total_gudang) : "",
     gdp: p?.peran_kpi === "gdp",
     prioritas: p?.prioritas ?? "",
     urutan: String(p?.urutan ?? urutan),
@@ -76,7 +77,7 @@ function IsiForm({ produk, urutanBerikutnya, hariIni, onSelesai }: Omit<Props, "
     });
   }
 
-  const input = (kunci: "kode" | "nama" | "nama_cetak" | "flat_per_motoris" | "urutan", props: React.ComponentProps<typeof Input> = {}) => (
+  const input = (kunci: "kode" | "nama" | "nama_cetak" | "flat_per_motoris" | "flat_total_gudang" | "urutan", props: React.ComponentProps<typeof Input> = {}) => (
     <Input
       id={kunci}
       value={nilai[kunci] ?? ""}
@@ -159,9 +160,20 @@ function IsiForm({ produk, urutanBerikutnya, hariIni, onSelesai }: Omit<Props, "
           disabled={sedangProses}
         />
         {nilai.is_flat && (
-          <Field id="flat_per_motoris" label="Flat per motoris (bks)" wajib galat={galat.flat_per_motoris} className="sm:w-1/2">
-            {input("flat_per_motoris", { inputMode: "numeric", placeholder: "mis. 10" })}
-          </Field>
+          <>
+            <Field id="flat_per_motoris" label="Flat per motoris (bks)" wajib galat={galat.flat_per_motoris} className="sm:w-1/2">
+              {input("flat_per_motoris", { inputMode: "numeric", placeholder: "mis. 10" })}
+            </Field>
+            <Field
+              id="flat_total_gudang"
+              label="Flat total gudang (bawaan)"
+              galat={galat.flat_total_gudang}
+              bantuan="Opsional. Angka total keluar gudang per hari, terisi otomatis saat generate bon awal dan bisa diubah per hari. Kosong = stok awal memakai flat per motoris × jumlah motoris."
+              className="sm:w-1/2"
+            >
+              {input("flat_total_gudang", { inputMode: "numeric", placeholder: "mis. 500" })}
+            </Field>
+          </>
         )}
         <Centang
           id="gdp"

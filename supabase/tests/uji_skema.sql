@@ -2536,4 +2536,240 @@ select pg_temp.harus_gagal($$delete from public.slip_gaji where id = '33333333-0
   'Slip arsip v1.3 hanya-baca%', 'Tanpa pintas: slip arsip tidak bisa dihapus');
 set uji.hari_ini = '2026-11-06';
 
+-- 23. Flat total gudang (0024, keputusan No. 32)
+-- Tanggal: Senin 4 Mar 2030 s.d. Jumat 8 Mar 2030 (tanpa periode KPI). Motoris: 7 orang (…201–…207).
+-- Produk seed: AR (ARMOR), KT (KEMBANG TEBU), DSP (D SUPER), SC (SCORPION), APL (76 APEL) flat; LBD (LA BOLD) non-flat.
+set uji.hari_ini = '2030-03-04';
+insert into auth.users (id, email, raw_app_meta_data)
+select ('00000000-0000-0000-0000-000000000' || (200 + n))::uuid, 'flat' || n || '@cws.test',
+       jsonb_build_object('role', 'motoris', 'nama', 'Flat ' || n, 'id_karyawan', 'KRY2' || lpad(n::text, 2, '0'))
+from generate_series(1, 7) n;
+
+create or replace function pg_temp.mot(p_n int) returns uuid language sql as $$
+  select ('00000000-0000-0000-0000-000000000' || (200 + p_n))::uuid;
+$$;
+create or replace function pg_temp.mot_semua(p_jumlah int default 7) returns uuid[] language sql as $$
+  select array_agg(pg_temp.mot(n) order by n) from generate_series(1, p_jumlah) n;
+$$;
+create or replace function pg_temp.item23(p_kode text, p_qty int, p_flat jsonb default null) returns jsonb language sql as $$
+  select jsonb_build_object('produk_id', pg_temp.pid(p_kode), 'qty', p_qty)
+         || case when p_flat is null then '{}'::jsonb else jsonb_build_object('flat_total', p_flat) end;
+$$;
+create or replace function pg_temp.tambah23(p_tanggal date, p_n int, p_kode text, p_qty int) returns void language sql as $$
+  select public.simpan_bon_karyawan(p_tanggal, pg_temp.mot(p_n),
+    jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid(p_kode), 'penambahan', p_qty)));
+$$;
+create or replace function pg_temp.jual23(p_tanggal date, p_n int, p_kode text, p_qty int) returns void language sql as $$
+  insert into public.stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty)
+  values (pg_temp.mot(p_n), pg_temp.pid(p_kode), p_tanggal, 'terjual', -p_qty);
+$$;
+create or replace function pg_temp.flat23(p_tanggal date, p_kode text) returns integer language sql as $$
+  select flat_total from public.bon_stok_harian where tanggal = p_tanggal and produk_id = pg_temp.pid(p_kode);
+$$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+
+-- ARMOR: flat total 500, bon 30 × 7 = 210, penambahan 20, terjual 180.
+-- TEBU: flat total 100, bon 0, penambahan 60, terjual 55. D SUPER: bon 30 × 5, tanpa flat total, penambahan 10.
+select public.generate_bon_awal('2030-03-04',
+  jsonb_build_array(pg_temp.item23('AR', 30, '500'), pg_temp.item23('KT', 0, '100')), pg_temp.mot_semua());
+select public.generate_bon_awal('2030-03-04', jsonb_build_array(pg_temp.item23('DSP', 30)), pg_temp.mot_semua(5));
+select pg_temp.tambah23('2030-03-04', 1, 'AR', 20);
+select pg_temp.tambah23('2030-03-04', 1, 'KT', 40);
+select pg_temp.tambah23('2030-03-04', 2, 'KT', 20);
+select pg_temp.tambah23('2030-03-04', 1, 'DSP', 10);
+select pg_temp.jual23('2030-03-04', n, 'AR', case when n = 1 then 50 when n <= 5 then 30 else 10 end) from generate_series(1, 6) n;
+select pg_temp.jual23('2030-03-04', 1, 'KT', 40);
+select pg_temp.jual23('2030-03-04', 2, 'KT', 15);
+
+select pg_temp.cek((select count(*) = 0 from public.stok_mutasi
+                    where tanggal = '2030-03-04' and produk_id = pg_temp.pid('KT') and jenis = 'bon_awal'),
+  'TEBU qty 0 + flat total: tanpa baris bon_awal');
+select pg_temp.cek((select (qty_per_motoris, flat_total) = (0, 100) from public.bon_stok_harian
+                    where tanggal = '2030-03-04' and produk_id = pg_temp.pid('KT')),
+  'TEBU qty 0 + flat total: baris bon_stok_harian tetap dibuat');
+select pg_temp.cek((select count(*) = 2 from public.stok_mutasi
+                    where tanggal = '2030-03-04' and produk_id = pg_temp.pid('KT') and jenis = 'penambahan'),
+  'Penambahan TEBU tanpa bon awal tetap diizinkan (keputusan No. 20)');
+
+-- Temp table tidak bisa dibuat sebagai authenticated.
+reset role;
+create temp table _stok23a on commit drop as select public.data_cetak_stok('2030-03-04') as d;
+grant select on _stok23a to authenticated;
+set local role authenticated;
+select pg_temp.cek((select (e ->> 'flat_total', e ->> 'stok_awal', e ->> 'penjualan', e ->> 'sisa',
+                            e ->> 'keluar_ke_motoris', e ->> 'sisa_di_pgl', e ->> 'lebih_flat_total')
+                         = ('500', '500', '180', '320', '230', '270', '0')
+                    from _stok23a, pg_temp.baris_stok(d, 'rokok', 'AR') e),
+  'ARMOR 500, bon 210, tambah 20, terjual 180: Stok Awal 500, Sisa 320, keluar 230, di PGL 270');
+select pg_temp.cek((select (e ->> 'sisa')::int = (e ->> 'keluar_ke_motoris')::int - (e ->> 'penjualan')::int + (e ->> 'sisa_di_pgl')::int
+                    from _stok23a, pg_temp.baris_stok(d, 'rokok', 'AR') e),
+  'Sisa = sisa di motoris + sisa di PGL');
+select pg_temp.cek((select (e ->> 'flat_total', e ->> 'stok_awal', e ->> 'penjualan', e ->> 'sisa',
+                            e ->> 'keluar_ke_motoris', e ->> 'sisa_di_pgl', e ->> 'lebih_flat_total', e ->> 'jumlah_motoris')
+                         = ('100', '100', '55', '45', '60', '40', '0', '0')
+                    from _stok23a, pg_temp.baris_stok(d, 'rokok', 'KT') e)
+               and (select pg_temp.baris_stok(d, 'tanpa_bon_awal', 'KT') is null from _stok23a),
+  'TEBU 100, bon 0, tambah 60, terjual 55: bagian utama, Stok Awal 100, Sisa 45, keluar 60, di PGL 40');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'flat', e ->> 'selisih_bon_awal') = ('150', '5', 'true', '0')
+                       and e -> 'flat_total' = 'null'::jsonb and e -> 'keluar_ke_motoris' = 'null'::jsonb and e -> 'sisa_di_pgl' = 'null'::jsonb
+                    from _stok23a, pg_temp.baris_stok(d, 'rokok', 'DSP') e),
+  'D SUPER tanpa flat total: tetap 30 × 5 motoris di-generate, penambahan tidak dihitung');
+
+-- Keluar melebihi flat total.
+select public.generate_bon_awal('2030-03-05',
+  jsonb_build_array(pg_temp.item23('AR', 30, '500'), pg_temp.item23('KT', 0, '100')), pg_temp.mot_semua());
+select pg_temp.tambah23('2030-03-05', 1, 'AR', 330);
+select pg_temp.tambah23('2030-03-05', 1, 'KT', 120);
+-- Temp table tidak bisa dibuat sebagai authenticated.
+reset role;
+create temp table _stok23b on commit drop as select public.data_cetak_stok('2030-03-05') as d;
+grant select on _stok23b to authenticated;
+set local role authenticated;
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'lebih_flat_total', e ->> 'sisa_di_pgl') = ('540', '540', '40', '0')
+                    from _stok23b, pg_temp.baris_stok(d, 'rokok', 'AR') e),
+  'ARMOR 500, bon 210, tambah 330: keluar 540, Stok Awal 540, lebih 40, di PGL 0');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'lebih_flat_total', e ->> 'sisa_di_pgl') = ('120', '120', '20', '0')
+                    from _stok23b, pg_temp.baris_stok(d, 'rokok', 'KT') e),
+  'TEBU 100, bon 0, tambah 120: Stok Awal 120, lebih 20');
+
+-- Generate ulang tidak menimpa; bawaan hanya saat baris dibuat; kirim eksplisit menimpa.
+select public.ubah_flat_total('2030-03-05', pg_temp.pid('AR'), 450);
+select pg_temp.cek((select (r ->> 'dibuat', r ->> 'dilewati') = ('0', '7')
+                    from public.generate_bon_awal('2030-03-05', jsonb_build_array(pg_temp.item23('AR', 25)), pg_temp.mot_semua()) r)
+               and pg_temp.flat23('2030-03-05', 'AR') = 450
+               and (select qty_per_motoris = 30 from public.bon_stok_harian where tanggal = '2030-03-05' and produk_id = pg_temp.pid('AR')),
+  'Generate ulang tanpa flat_total: flat total & qty per motoris tidak berubah');
+update public.produk set flat_total_gudang = 600 where kode = 'AR';
+select pg_temp.cek(pg_temp.flat23('2030-03-05', 'AR') = 450, 'Mengubah bawaan tidak mengubah hari yang sudah ada');
+select public.generate_bon_awal('2030-03-05', jsonb_build_array(pg_temp.item23('AR', 25)), pg_temp.mot_semua());
+select pg_temp.cek(pg_temp.flat23('2030-03-05', 'AR') = 450, 'Generate ulang tidak memakai bawaan untuk baris yang sudah ada');
+select public.generate_bon_awal('2030-03-06', jsonb_build_array(pg_temp.item23('AR', 30)), pg_temp.mot_semua());
+select pg_temp.cek(pg_temp.flat23('2030-03-06', 'AR') = 600, 'Baris baru tanpa flat_total memakai bawaan produk');
+select public.generate_bon_awal('2030-03-06', jsonb_build_array(pg_temp.item23('AR', 30, '700')), pg_temp.mot_semua());
+select pg_temp.cek(pg_temp.flat23('2030-03-06', 'AR') = 700, 'flat_total eksplisit menimpa');
+select public.generate_bon_awal('2030-03-06', jsonb_build_array(pg_temp.item23('AR', 30, 'null')), pg_temp.mot_semua());
+select pg_temp.cek(pg_temp.flat23('2030-03-06', 'AR') is null, 'flat_total null eksplisit mengosongkan');
+select public.generate_bon_awal('2030-03-06', jsonb_build_array(pg_temp.item23('AR', 30)), pg_temp.mot_semua());
+select pg_temp.cek(pg_temp.flat23('2030-03-06', 'AR') is null, 'Yang sengaja dikosongkan tidak terisi lagi oleh bawaan');
+-- Temp table tidak bisa dibuat sebagai authenticated.
+reset role;
+create temp table _stok23c on commit drop as select public.data_cetak_stok('2030-03-06') as d;
+grant select on _stok23c to authenticated;
+set local role authenticated;
+select pg_temp.cek((select e ->> 'stok_awal' = '210' from _stok23c, pg_temp.baris_stok(d, 'rokok', 'AR') e),
+  'Flat total dikosongkan → aturan lama 30 × 7');
+update public.produk set flat_total_gudang = null where kode = 'AR';
+
+-- Qty 0 tanpa flat total tetap aturan lama (baris bon awal 0); qty kosong hanya boleh bila ada flat total.
+select public.generate_bon_awal('2030-03-07', jsonb_build_array(pg_temp.item23('DSP', 0)), pg_temp.mot_semua(1));
+select pg_temp.cek((select count(*) = 1 from public.stok_mutasi
+                    where tanggal = '2030-03-07' and produk_id = pg_temp.pid('DSP') and jenis = 'bon_awal' and qty = 0),
+  'Qty 0 tanpa flat total: baris bon awal 0 tetap dibuat (aturan lama)');
+select pg_temp.harus_gagal($$select public.generate_bon_awal('2030-03-07',
+    jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('AR'))), pg_temp.mot_semua(1))$$,
+  '%jumlah wajib diisi', 'Qty kosong tanpa flat total ditolak');
+select public.generate_bon_awal('2030-03-07',
+  jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid('KT'), 'flat_total', 80)), pg_temp.mot_semua(1));
+select pg_temp.cek(pg_temp.flat23('2030-03-07', 'KT') = 80
+               and not exists (select 1 from public.stok_mutasi where tanggal = '2030-03-07' and produk_id = pg_temp.pid('KT')),
+  'Qty kosong + flat total: tanpa baris bon awal');
+select pg_temp.harus_gagal($$select public.generate_bon_awal('2030-03-07', jsonb_build_array(pg_temp.item23('LBD', 10, '100')), pg_temp.mot_semua(1))$$,
+  '%hanya untuk produk flat', 'Flat total produk non-flat ditolak saat generate');
+
+-- ubah_flat_total: baris dibuat bila belum ada, tanpa mutasi tetap muncul, null → aturan lama.
+select public.ubah_flat_total('2030-03-08', pg_temp.pid('SC'), 90);
+-- Temp table tidak bisa dibuat sebagai authenticated.
+reset role;
+create temp table _stok23d on commit drop as select public.data_cetak_stok('2030-03-08') as d;
+grant select on _stok23d to authenticated;
+set local role authenticated;
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'sisa', e ->> 'keluar_ke_motoris', e ->> 'sisa_di_pgl') = ('90', '90', '0', '90')
+                    from _stok23d, pg_temp.baris_stok(d, 'rokok', 'SC') e),
+  'Flat total tanpa mutasi: muncul di bagian utama, Stok Awal = flat total');
+select public.ubah_flat_total('2030-03-08', pg_temp.pid('SC'), 90);
+select pg_temp.cek((select count(*) = 1 from public.audit_log
+                    where tabel = 'bon_stok_harian' and record_id = '2030-03-08:' || pg_temp.pid('SC')),
+  'Ubah ke nilai yang sama tidak menambah audit');
+select public.ubah_flat_total('2030-03-08', pg_temp.pid('SC'), 95);
+select pg_temp.cek((select (data_lama ->> 'flat_total', data_baru ->> 'flat_total', oleh) = ('90', '95', '00000000-0000-0000-0000-0000000000a1'::uuid)
+                    from public.audit_log
+                    where tabel = 'bon_stok_harian' and record_id = '2030-03-08:' || pg_temp.pid('SC') and aksi = 'UPDATE'),
+  'ubah_flat_total tercatat di audit dengan pelaku');
+select public.ubah_flat_total('2030-03-08', pg_temp.pid('SC'), null);
+select pg_temp.cek(pg_temp.flat23('2030-03-08', 'SC') is null
+               and (select pg_temp.baris_stok(public.data_cetak_stok('2030-03-08'), 'rokok', 'SC') is null),
+  'Null = aturan lama; produk tanpa mutasi tidak muncul lagi');
+select pg_temp.tambah23('2030-03-08', 1, 'SC', 7);
+select pg_temp.cek((select e ->> 'stok_awal' = '7' from pg_temp.baris_stok(public.data_cetak_stok('2030-03-08'), 'tanpa_bon_awal', 'SC') e),
+  'Tanpa flat total & hanya penambahan: tetap bagian bawah');
+select public.ubah_flat_total('2030-03-08', pg_temp.pid('APL'), null);
+select pg_temp.cek(not exists (select 1 from public.bon_stok_harian where tanggal = '2030-03-08' and produk_id = pg_temp.pid('APL')),
+  'Null tanpa baris: tidak membuat baris');
+select pg_temp.harus_gagal($$select public.ubah_flat_total('2030-03-09', pg_temp.pid('AR'), 100)$$,
+  '%Sabtu/Minggu%', 'ubah_flat_total Sabtu ditolak');
+select pg_temp.harus_gagal($$select public.ubah_flat_total('2030-03-08', pg_temp.pid('LBD'), 100)$$,
+  '%hanya untuk produk flat', 'ubah_flat_total produk non-flat ditolak');
+select pg_temp.harus_gagal($$select public.ubah_flat_total('2030-03-08', pg_temp.pid('AR'), -1)$$,
+  '%0–1.000.000', 'ubah_flat_total negatif ditolak');
+commit;
+
+-- Periode ditutup.
+insert into periode_kpi (id, bulan, tahun, tgl_mulai, tgl_selesai, status)
+values ('11111111-0000-0000-0000-000000000030', 4, 2030, '2030-04-01', '2030-04-30', 'ditutup');
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.ubah_flat_total('2030-04-01', pg_temp.pid('AR'), 100)$$,
+  '%sudah ditutup%', 'ubah_flat_total periode ditutup ditolak');
+select pg_temp.harus_gagal($$select public.generate_bon_awal('2030-04-01', jsonb_build_array(pg_temp.item23('KT', 0, '100')), pg_temp.mot_semua(1))$$,
+  '%sudah ditutup%', 'Generate flat total periode ditutup ditolak');
+commit;
+
+-- Motoris.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000201';
+select pg_temp.harus_gagal($$select public.ubah_flat_total('2030-03-08', pg_temp.pid('AR'), 100)$$,
+  'Akses ditolak', 'Motoris tidak bisa memanggil ubah_flat_total');
+commit;
+
+-- Constraint produk & hak akses fungsi.
+select pg_temp.harus_gagal($$update public.produk set flat_total_gudang = 10 where kode = 'LBD'$$,
+  '%produk_flat_total_gudang_flat%', 'flat_total_gudang produk non-flat ditolak');
+select pg_temp.harus_gagal($$update public.produk set flat_total_gudang = -1 where kode = 'AR'$$,
+  '%produk_flat_total_gudang_valid%', 'flat_total_gudang negatif ditolak');
+begin;
+update public.produk set flat_total_gudang = 10 where kode = 'SC';
+update public.produk set is_flat = false, flat_total_gudang = null where kode = 'SC';
+select pg_temp.cek((select not is_flat and flat_total_gudang is null from public.produk where kode = 'SC'),
+  'Mematikan flat sekaligus mengosongkan flat_total_gudang diterima');
+rollback;
+select pg_temp.cek((select flat_total_gudang is null from public.v_produk_harga_berlaku where kode = 'AR'),
+  'View produk memuat flat_total_gudang');
+
+select pg_temp.cek((select count(*) = 1 from pg_proc where proname = 'tambah_produk' and pronamespace = 'public'::regnamespace),
+  'tambah_produk: signature lama sudah di-drop');
+select pg_temp.cek(
+  (select has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+   from pg_proc p where p.proname = 'tambah_produk' and p.pronamespace = 'public'::regnamespace),
+  'tambah_produk: grant authenticated, tanpa anon');
+select pg_temp.cek(
+  (select has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+      and p.prosecdef and p.proconfig @> array['search_path=""']
+   from pg_proc p where p.proname = 'ubah_flat_total' and p.pronamespace = 'public'::regnamespace),
+  'ubah_flat_total: security definer, search_path kosong, grant authenticated, tanpa anon');
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.cek((select flat_total_gudang = 250 from public.tambah_produk(
+    p_kategori => 'rokok', p_kode => 'UJFT', p_nama => 'UJI FLAT TOTAL', p_nama_cetak => null, p_sub_kategori => null,
+    p_satuan => 'bks', p_isi_per_bal => null, p_is_flat => true, p_flat_per_motoris => 0, p_peran_kpi => null,
+    p_urutan => 0, p_harga => 10000, p_berlaku_mulai => '2030-01-01', p_flat_total_gudang => 250)),
+  'tambah_produk menyimpan flat_total_gudang');
+rollback;
+set uji.hari_ini = '2026-11-06';
+
 \echo SEMUA UJI LULUS

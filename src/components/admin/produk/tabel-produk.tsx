@@ -169,7 +169,10 @@ function kolomKategori(kategori: KategoriProduk): ColumnDef<BarisProduk>[] {
           return p.flat_per_motoris == null ? (
             <Badge className="bg-warning text-warning-foreground">Ya · jumlah belum diisi</Badge>
           ) : (
-            <span className="whitespace-nowrap">Ya · {p.flat_per_motoris} bks/motoris</span>
+            <span className="whitespace-nowrap">
+              Ya · {p.flat_per_motoris} bks/motoris
+              {p.flat_total_gudang != null && ` · total ${p.flat_total_gudang}`}
+            </span>
           );
         },
       },

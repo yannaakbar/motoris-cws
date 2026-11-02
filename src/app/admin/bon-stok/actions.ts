@@ -9,9 +9,11 @@ import {
   skemaHapusPenambahan,
   skemaSimpanBonKaryawan,
   skemaSisaPembawaan,
+  skemaUbahFlatTotal,
   type InputGenerateBon,
   type InputSimpanBonKaryawan,
   type InputSisaPembawaan,
+  type InputUbahFlatTotal,
 } from "@/lib/validasi/bon-stok";
 
 export type HasilAksiBon = { ok: true; pesan: string } | { ok: false; pesan: string };
@@ -60,10 +62,12 @@ export async function generateBonAwal(input: InputGenerateBon): Promise<HasilAks
   });
   if (error || !data) return galatDb("generate bon awal", error ?? {});
   revalidasi();
-  const { dibuat, dilewati } = data as { dibuat: number; dilewati: number };
+  const { dibuat, dilewati, flat_diubah } = data as { dibuat: number; dilewati: number; flat_diubah?: number };
+  // Qty 0 + flat total tidak membuat bon awal; yang tersimpan hanya flat total.
+  if (!dibuat && !dilewati && flat_diubah) return { ok: true, pesan: `Flat total tersimpan (${flat_diubah} produk).` };
   return {
     ok: true,
-    pesan: `Bon awal dibuat: ${dibuat}${dilewati ? `, ${dilewati} dilewati karena sudah ada` : ""}.`,
+    pesan: `Bon awal dibuat: ${dibuat}${dilewati ? `, ${dilewati} dilewati karena sudah ada` : ""}${flat_diubah ? `, flat total ${flat_diubah} produk tersimpan` : ""}.`,
   };
 }
 
@@ -99,6 +103,23 @@ export async function hapusPenambahan(input: { id: string }): Promise<HasilAksiB
   if (error) return galatDb("hapus penambahan", error);
   revalidasi();
   return { ok: true, pesan: "Penambahan dihapus." };
+}
+
+// ---------- Flat total per tanggal (keputusan No. 32) ----------
+export async function ubahFlatTotal(input: InputUbahFlatTotal): Promise<HasilAksiBon> {
+  await wajibPeran("admin");
+  const hasil = skemaUbahFlatTotal.safeParse(input);
+  if (!hasil.success) return galatZod(hasil.error.issues);
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("ubah_flat_total", {
+    p_tanggal: hasil.data.tanggal,
+    p_produk_id: hasil.data.produk_id,
+    p_flat_total: hasil.data.flat_total,
+  });
+  if (error) return galatDb("ubah flat total", error);
+  revalidasi();
+  return { ok: true, pesan: hasil.data.flat_total === null ? "Flat total dikosongkan, kembali ke aturan lama." : "Flat total tersimpan." };
 }
 
 // ---------- 4. Sisa pembawaan ----------

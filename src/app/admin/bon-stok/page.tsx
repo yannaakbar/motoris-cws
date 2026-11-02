@@ -5,6 +5,7 @@ import { FormGenerateBon } from "@/components/admin/bon-stok/form-generate";
 import { PemilihTanggal } from "@/components/admin/bon-stok/pemilih-tanggal";
 import { RingkasanBon } from "@/components/admin/bon-stok/ringkasan-bon";
 import { TabelBonKaryawan } from "@/components/admin/bon-stok/tabel-bon-karyawan";
+import { TabelFlatTotal } from "@/components/admin/bon-stok/tabel-flat-total";
 import { TabelSisaPembawaan } from "@/components/admin/bon-stok/tabel-sisa-pembawaan";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { wajibPeran } from "@/lib/auth/sesi";
@@ -23,6 +24,7 @@ import {
   type BarisProdukBon,
   type BarisStok,
 } from "@/lib/validasi/bon-stok";
+import type { DataCetakStok } from "@/lib/validasi/laporan";
 
 export const metadata: Metadata = { title: "Bon Stok" };
 
@@ -31,6 +33,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TAB = [
   { id: "bon-awal", label: "Bon awal" },
   { id: "karyawan", label: "Per karyawan" },
+  { id: "flat", label: "Flat total" },
   { id: "sisa", label: "Sisa pembawaan" },
 ] as const;
 type IdTab = (typeof TAB)[number]["id"];
@@ -71,7 +74,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
       .eq("jenis", "penambahan")
       .order("dibuat_pada")
       .returns<BarisPenambahanDb[]>(),
-    supabase.from("bon_stok_harian").select("produk_id, qty_per_motoris, sisa_pembawaan").eq("tanggal", tanggal).returns<BarisBonHarian[]>(),
+    supabase.from("bon_stok_harian").select("produk_id, qty_per_motoris, sisa_pembawaan, flat_total").eq("tanggal", tanggal).returns<BarisBonHarian[]>(),
     supabase
       .from("stok_mutasi")
       .select("karyawan_id, produk_id")
@@ -79,6 +82,9 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
       .eq("jenis", "bon_awal")
       .returns<BarisBonAwal[]>(),
   ]);
+
+  // Keluar ke motoris & sisa di PGL dihitung di server (sama dengan Cetak Stok).
+  const cetak = tab === "flat" ? await supabase.rpc("data_cetak_stok", { p_tanggal: tanggal }) : null;
 
   const judul = (
     <div>
@@ -89,7 +95,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
     </div>
   );
 
-  if (produk.error || motoris.error || stok.error || penambahan.error || bonHarian.error || bonAwal.error) {
+  if (produk.error || motoris.error || stok.error || penambahan.error || bonHarian.error || bonAwal.error || cetak?.error) {
     return (
       <div className="space-y-4">
         {judul}
@@ -116,7 +122,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
       ...stok.data.map((s) => `${s.karyawan_id}${s.produk_id}${s.bon_awal}:${s.penambahan}:${s.sisa}`),
       ...bonAwal.data.map((b) => `${b.karyawan_id}${b.produk_id}`),
       ...dataPenambahan.map((p) => p.id),
-      ...bonHarian.data.map((b) => `${b.produk_id}${b.qty_per_motoris}:${b.sisa_pembawaan}`),
+      ...bonHarian.data.map((b) => `${b.produk_id}${b.qty_per_motoris}:${b.sisa_pembawaan}:${b.flat_total}`),
     ].join("|"),
   );
 
@@ -170,6 +176,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
           produk={produkAktif}
           motoris={motorisAktif}
           bonAwal={bonAwal.data}
+          bonHarian={bonHarian.data}
         />
       )}
       {tab === "karyawan" && (
@@ -184,6 +191,9 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
           bonAwal={bonAwal.data}
           penambahan={dataPenambahan}
         />
+      )}
+      {tab === "flat" && (
+        <TabelFlatTotal key={tanggal} tanggal={tanggal} libur={libur} produk={semuaProduk} stok={stok.data} bonHarian={bonHarian.data} cetak={cetak?.data as DataCetakStok | null} />
       )}
       {tab === "sisa" && (
         <TabelSisaPembawaan
