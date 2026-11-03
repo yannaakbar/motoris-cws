@@ -2923,10 +2923,26 @@ select pg_temp.cek(not exists (select 1 from public.stok_mutasi where karyawan_i
 
 -- Sudah terjual: tidak boleh membuat sisa < 0.
 select pg_temp.jual23('2030-03-18', 6, 'LBD', 5);
-select pg_temp.harus_gagal($$select pg_temp.set25(6, 'LBD', 4)$$, '%sisa menjadi -1%', 'Penambahan baru membuat sisa < 0 ditolak');
-select pg_temp.harus_gagal($$select pg_temp.set25(6, 'LBD', 0)$$, '%sisa menjadi -5%', 'Set 0 saat sudah terjual ditolak');
+select pg_temp.harus_gagal($$select pg_temp.set25(6, 'LBD', 4)$$, 'Penambahan LA BOLD untuk Flat 6 minimal 5 (sudah terjual/N+ melebihi stok)', 'Penambahan baru membuat sisa < 0 ditolak, pesan menyebut minimal');
+select pg_temp.harus_gagal($$select pg_temp.set25(6, 'LBD', 0)$$, 'Penambahan LA BOLD untuk Flat 6 minimal 5 (sudah terjual/N+ melebihi stok)', 'Set 0 saat sudah terjual ditolak, pesan menyebut minimal');
 select pg_temp.cek((select (jumlah, total) = (1::bigint, 8::bigint) from pg_temp.baris25(6, 'LBD')), 'Penolakan tidak mengubah data');
 select pg_temp.cek((pg_temp.set25(6, 'LBD', 5) ->> 'sisa') = '0', 'Turun sampai sama dengan terjual: boleh, sisa 0');
+
+-- Minimal = terjual + N+ − bon awal − koreksi. D SUPER motoris 3: 35 + 3 − 30 − 2 = 6.
+select pg_temp.set25(3, 'DSP', 10);
+select pg_temp.jual23('2030-03-18', 3, 'DSP', 35);
+insert into public.stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values
+  (pg_temp.mot(3), pg_temp.pid('DSP'), '2030-03-18', 'nplus', -3),
+  (pg_temp.mot(3), pg_temp.pid('DSP'), '2030-03-18', 'koreksi', 2);
+select pg_temp.harus_gagal($$select pg_temp.set25(3, 'DSP', 5)$$, 'Penambahan D SUPER untuk Flat 3 minimal 6 (sudah terjual/N+ melebihi stok)', 'Minimal memperhitungkan terjual, N+, bon awal, koreksi');
+select pg_temp.cek((pg_temp.set25(3, 'DSP', 6) ->> 'sisa') = '0', 'Tepat minimal: boleh, sisa 0');
+-- Stok cukup tanpa penambahan: minimal 0, set 0 boleh walau sudah ada penjualan.
+select pg_temp.jual23('2030-03-18', 4, 'DSP', 20);
+select pg_temp.set25(4, 'DSP', 7);
+select pg_temp.cek((pg_temp.set25(4, 'DSP', 0) ->> 'sisa') = '10', 'Terjual masih tercukupi bon awal: set 0 boleh');
+select pg_temp.cek((select pg_get_functiondef(p.oid) like '%public.pastikan_sisa_stok(p_karyawan_id, p_produk_id, p_tanggal)%'
+                    from pg_proc p where p.proname = 'set_penambahan' and p.pronamespace = 'public'::regnamespace),
+  'pastikan_sisa_stok tetap dipanggil sebagai pengaman');
 
 -- Tanggal & periode.
 select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 5, '2030-03-23')$$, '%Sabtu/Minggu%', 'Sabtu ditolak');

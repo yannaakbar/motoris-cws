@@ -18,6 +18,7 @@ declare
   v_karyawan record;
   v_produk   record;
   v_periode  text;
+  v_minimal  integer;
   v_ids      uuid[];
   v_stok     record;
 begin
@@ -54,6 +55,15 @@ begin
 
   perform public.kunci_stok(p_karyawan_id, p_produk_id, p_tanggal);
 
+  -- Sisa = bon awal + penambahan + koreksi − terjual − N+ tidak boleh < 0.
+  select greatest(v.terjual + v.nplus - v.bon_awal - v.koreksi, 0) into v_minimal
+  from public.v_stok_harian v
+  where v.karyawan_id = p_karyawan_id and v.produk_id = p_produk_id and v.tanggal = p_tanggal;
+  if p_qty < coalesce(v_minimal, 0) then
+    raise exception 'Penambahan % untuk % minimal % (sudah terjual/N+ melebihi stok)', v_produk.nama, v_karyawan.nama, v_minimal
+      using errcode = 'P0001';
+  end if;
+
   select array_agg(m.id order by m.dibuat_pada, m.id) into v_ids
   from public.stok_mutasi m
   where m.karyawan_id = p_karyawan_id and m.produk_id = p_produk_id
@@ -69,6 +79,7 @@ begin
     delete from public.stok_mutasi where id = any (v_ids[2:]);
   end if;
 
+  -- Pengaman terakhir; penolakan normal sudah terjadi sebelum menulis.
   perform public.pastikan_sisa_stok(p_karyawan_id, p_produk_id, p_tanggal);
 
   select * into v_stok from public.v_stok_harian

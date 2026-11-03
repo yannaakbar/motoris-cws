@@ -105,7 +105,7 @@ export function SelAngkaOtomatis({ nilai, simpan, label, kolom, kosongNol = fals
         if (timerCentang.current) clearTimeout(timerCentang.current);
         timerCentang.current = setTimeout(() => setStatus((s) => (s === "ok" ? "diam" : s)), TAMPIL_CENTANG_MS);
       } else {
-        toast.error(`${label}: ${hasil.pesan}`, { duration: 10000 });
+        toast.error(hasil.pesan, { duration: 10000 });
         setStatus("galat");
         setPesan(hasil.pesan);
         // Nilai ditolak dikembalikan, kecuali sudah diketik ulang.
@@ -117,7 +117,7 @@ export function SelAngkaOtomatis({ nilai, simpan, label, kolom, kosongNol = fals
       }
     } while (adaAntrean.current);
     berjalan.current = false;
-  }, [baca, kosongNol, label]);
+  }, [baca, kosongNol]);
 
   const jadwalkan = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
