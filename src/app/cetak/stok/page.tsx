@@ -10,34 +10,34 @@ export const metadata: Metadata = { title: "Cetak stok" };
 function Bagian({ judul, satuan, baris }: { judul: string; satuan: string; baris: BarisStok[] }) {
   if (!baris.length) return null;
   return (
-    <table className="mb-4 w-full border-collapse text-[11px]">
+    <table className="mb-4 w-full border-collapse text-sm">
       <thead>
         <tr>
-          <th colSpan={6} className="border border-black bg-neutral-100 py-1 text-left font-bold">
+          <th colSpan={6} className="border border-black bg-neutral-100 px-1 py-1 text-left font-bold">
             {judul}
           </th>
         </tr>
         <tr>
-          <th className="w-8 border border-black py-0.5">No</th>
-          <th className="border border-black py-0.5 text-left">Brand</th>
-          <th className="border border-black py-0.5 text-right">Stok Awal ({satuan})</th>
-          <th className="border border-black py-0.5 text-right">Penjualan</th>
-          <th className="border border-black py-0.5 text-right">Sisa</th>
-          <th className="border border-black py-0.5 text-right">Sisa Pembawaan</th>
+          <th className="w-10 border border-black px-1 py-0.5 whitespace-nowrap">No</th>
+          <th className="border border-black px-1 py-0.5 text-left whitespace-nowrap">Brand</th>
+          <th className="border border-black px-1 py-0.5 text-right whitespace-nowrap">Stok Awal ({satuan})</th>
+          <th className="border border-black px-1 py-0.5 text-right whitespace-nowrap">Penjualan</th>
+          <th className="border border-black px-1 py-0.5 text-right whitespace-nowrap">Sisa</th>
+          <th className="border border-black px-1 py-0.5 text-right whitespace-nowrap">Sisa Pembawaan</th>
         </tr>
       </thead>
       <tbody>
         {baris.map((b, i) => (
           <tr key={b.produk_id}>
-            <td className="border border-black px-1 py-0.5 text-center">{i + 1}</td>
+            <td className="border border-black px-1 py-0.5 text-center text-base tabular-nums">{i + 1}</td>
             <td className="border border-black px-1 py-0.5">
               {b.label}
               {b.bagian === "tanpa_bon_awal" && <span className="text-neutral-600"> ({b.satuan})</span>}
             </td>
-            <td className="border border-black px-1 py-0.5 text-right tabular-nums">{formatBulat(b.stok_awal)}</td>
-            <td className="border border-black px-1 py-0.5 text-right tabular-nums">{formatBulat(b.penjualan)}</td>
-            <td className="border border-black px-1 py-0.5 text-right tabular-nums">{formatBulat(b.sisa)}</td>
-            <td className="border border-black px-1 py-0.5 text-right tabular-nums">{formatBulat(b.sisa_pembawaan)}</td>
+            <td className="border border-black px-1 py-0.5 text-right text-base tabular-nums whitespace-nowrap">{formatBulat(b.stok_awal)}</td>
+            <td className="border border-black px-1 py-0.5 text-right text-base tabular-nums whitespace-nowrap">{formatBulat(b.penjualan)}</td>
+            <td className="border border-black px-1 py-0.5 text-right text-base tabular-nums whitespace-nowrap">{formatBulat(b.sisa)}</td>
+            <td className="border border-black px-1 py-0.5 text-right text-base tabular-nums whitespace-nowrap">{formatBulat(b.sisa_pembawaan)}</td>
           </tr>
         ))}
       </tbody>
@@ -61,13 +61,13 @@ export default async function HalamanCetakStok({ searchParams }: { searchParams:
         <TombolCetak otomatis={param.cetak === "1"} />
       </div>
       <header className="mb-3 text-center">
-        <h1 className="text-base font-bold uppercase tracking-wide">{NAMA_DSO}</h1>
-        <p className="text-sm">Stok Rokok · {formatTanggalPanjang(tanggal)}</p>
+        <h1 className="text-lg font-bold uppercase tracking-wide">{NAMA_DSO}</h1>
+        <p className="text-base">Stok Rokok · {formatTanggalPanjang(tanggal)}</p>
       </header>
       <Bagian judul="ROKOK" satuan="bks" baris={d.rokok} />
       <Bagian judul="KOPI / GONUSA" satuan="renteng" baris={d.gonusa} />
-      <Bagian judul="PRODUK TANPA BON AWAL (PENAMBAHAN)" satuan="satuan" baris={d.tanpa_bon_awal} />
-      {!d.rokok.length && !d.gonusa.length && !d.tanpa_bon_awal.length && <p className="text-center text-sm">Belum ada bon stok pada tanggal ini.</p>}
+      <Bagian judul="PENAMBAHAN NON FLAT" satuan="satuan" baris={d.tanpa_bon_awal} />
+      {!d.rokok.length && !d.gonusa.length && !d.tanpa_bon_awal.length && <p className="text-center text-base">Belum ada bon stok pada tanggal ini.</p>}
     </div>
   );
 }

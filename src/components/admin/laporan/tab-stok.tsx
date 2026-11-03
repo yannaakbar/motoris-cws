@@ -22,10 +22,10 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">{judul}</CardTitle>
+        <CardTitle className="text-lg">{judul}</CardTitle>
       </CardHeader>
       <CardContent className="overflow-x-auto">
-        <Table>
+        <Table className="text-base">
           <TableHeader>
             <TableRow>
               <TableHead>Brand</TableHead>
@@ -50,7 +50,7 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
               <TableRow key={b.produk_id}>
                 <TableCell>
                   <div className="font-medium">{b.label}</div>
-                  <div className="text-xs text-muted-foreground">
+                  <div className="text-sm text-muted-foreground">
                     {b.flat_total != null
                       ? `Flat total ${formatBulat(b.flat_total)}`
                       : b.flat
@@ -61,30 +61,30 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
                   {b.peringatan && <Badge className="mt-1 whitespace-normal bg-warning text-warning-foreground">{b.peringatan}</Badge>}
                   {b.penjualan < 0 && <Badge variant="destructive" className="mt-1 whitespace-normal">Penjualan minus</Badge>}
                   {b.selisih_penjualan > 0 && (
-                    <p className="mt-1 max-w-72 text-xs text-muted-foreground">
+                    <p className="mt-1 max-w-72 text-sm text-muted-foreground">
                       Stok flat belum keluar/dikembalikan sebanyak {formatBulat(b.selisih_penjualan)} — isi Sisa Pembawaan bila barang kembali ke gudang
                     </p>
                   )}
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{formatBulat(b.stok_awal)}</TableCell>
-                <TableCell className={cn("text-right tabular-nums", b.penjualan < 0 && "font-semibold text-destructive")}>{formatBulat(b.penjualan)}</TableCell>
-                <TableCell className={cn("text-right tabular-nums", b.sisa < 0 && "font-semibold text-destructive")}>{formatBulat(b.sisa)}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatBulat(b.sisa_pembawaan)}</TableCell>
-                <TableCell className="border-l text-right text-sm tabular-nums">{formatBulat(b.keluar_ke_motoris)}</TableCell>
-                <TableCell className="text-right text-sm tabular-nums">{formatBulat(b.penjualan_rekap)}</TableCell>
-                <TableCell className="text-right text-sm tabular-nums">
+                <TableCell className="text-right text-lg tabular-nums">{formatBulat(b.stok_awal)}</TableCell>
+                <TableCell className={cn("text-right text-lg tabular-nums", b.penjualan < 0 && "font-semibold text-destructive")}>{formatBulat(b.penjualan)}</TableCell>
+                <TableCell className={cn("text-right text-lg tabular-nums", b.sisa < 0 && "font-semibold text-destructive")}>{formatBulat(b.sisa)}</TableCell>
+                <TableCell className="text-right text-lg tabular-nums">{formatBulat(b.sisa_pembawaan)}</TableCell>
+                <TableCell className="border-l text-right tabular-nums">{formatBulat(b.keluar_ke_motoris)}</TableCell>
+                <TableCell className="text-right tabular-nums">{formatBulat(b.penjualan_rekap)}</TableCell>
+                <TableCell className="text-right tabular-nums">
                   {b.selisih_penjualan > 0 && "+"}
                   {formatBulat(b.selisih_penjualan)}
                 </TableCell>
                 {bantu && (
                   <>
-                    <TableCell className="border-l text-sm">
+                    <TableCell className="border-l">
                       <Pecah p={b.bawaan_pecah} />
                     </TableCell>
-                    <TableCell className="text-sm">
+                    <TableCell>
                       <Pecah p={b.sisa_pecah} />
                     </TableCell>
-                    <TableCell className="text-right text-sm tabular-nums">
+                    <TableCell className="text-right tabular-nums">
                       {b.flat && b.flat_total == null ? (
                         <>
                           {formatBulat(b.bon_awal)}
@@ -114,7 +114,7 @@ export function TabStok({ data }: { data: DataCetakStok }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
+        <p className="text-base text-muted-foreground">
           Stok Awal: produk flat = flat total; bila flat total kosong = flat per motoris × jumlah motoris yang di-generate (sementara). Non-flat atau tanpa bon awal:
           bon awal + penambahan. Sisa = sisa stok motoris. Penjualan = Stok Awal − Sisa − Sisa Pembawaan. Keterangan dan kolom di kanan Sisa pembawaan hanya tampilan
           bantu, tidak dicetak.
@@ -128,12 +128,12 @@ export function TabStok({ data }: { data: DataCetakStok }) {
         )}
       </div>
       {kosong ? (
-        <p className="rounded-md border p-6 text-center text-sm text-muted-foreground">Belum ada bon stok pada {formatTanggal(data.tanggal)}.</p>
+        <p className="rounded-md border p-6 text-center text-base text-muted-foreground">Belum ada bon stok pada {formatTanggal(data.tanggal)}.</p>
       ) : (
         <>
           {data.rokok.length > 0 && <TabelStok judul="Rokok (bks)" baris={data.rokok} bantu />}
           {data.gonusa.length > 0 && <TabelStok judul="Kopi / Gonusa" baris={data.gonusa} bantu={false} />}
-          {data.tanpa_bon_awal.length > 0 && <TabelStok judul="Produk tanpa bon awal (hanya penambahan)" baris={data.tanpa_bon_awal} bantu />}
+          {data.tanpa_bon_awal.length > 0 && <TabelStok judul="Penambahan non flat" baris={data.tanpa_bon_awal} bantu />}
         </>
       )}
     </div>

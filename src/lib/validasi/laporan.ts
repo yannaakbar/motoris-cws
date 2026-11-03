@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // ---------- Konstanta ----------
-export const NAMA_DSO = "DSO Kuningan";
+export const NAMA_DSO = "Sub DSO Kuningan";
 export const PECAHAN = [100_000, 50_000] as const;
 export type Pecahan = (typeof PECAHAN)[number];
 export const MAKS_HARI_REKAP = 62;

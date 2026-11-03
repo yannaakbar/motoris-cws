@@ -6,9 +6,11 @@ import { PemilihTanggal } from "@/components/admin/bon-stok/pemilih-tanggal";
 import { RingkasanBon } from "@/components/admin/bon-stok/ringkasan-bon";
 import { TabelBonKaryawan } from "@/components/admin/bon-stok/tabel-bon-karyawan";
 import { TabelFlatTotal } from "@/components/admin/bon-stok/tabel-flat-total";
+import { TabelRincian } from "@/components/admin/bon-stok/tabel-rincian";
 import { TabelSisaPembawaan } from "@/components/admin/bon-stok/tabel-sisa-pembawaan";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { wajibPeran } from "@/lib/auth/sesi";
+import { muatRincianBon } from "@/lib/bon-stok/rincian";
 import { formatTanggal, hariIniJakarta } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
@@ -34,6 +36,7 @@ const TAB = [
   { id: "karyawan", label: "Per karyawan" },
   { id: "flat", label: "Flat total" },
   { id: "sisa", label: "Sisa pembawaan" },
+  { id: "rincian", label: "Rincian" },
 ] as const;
 type IdTab = (typeof TAB)[number]["id"];
 
@@ -112,6 +115,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
   const motorisTabel = motoris.data.filter((m) => m.status === "aktif" || punyaStok.has(m.id));
   const dataPenambahan: BarisPenambahan[] = penambahan.data.map(({ pembuat, ...p }) => ({ ...p, oleh: pembuat?.nama ?? null }));
   const libur = hariLibur(tanggal);
+  const rincian = tab === "rincian" ? await muatRincianBon(supabase, tanggal, semuaProduk) : null;
 
   const versi = sidik(
     [
@@ -202,6 +206,14 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
           bonHarian={bonHarian.data}
         />
       )}
+      {tab === "rincian" &&
+        (rincian ? (
+          <TabelRincian data={rincian} />
+        ) : (
+          <Alert variant="destructive">
+            <AlertDescription>Rincian bon gagal dimuat. Muat ulang halaman.</AlertDescription>
+          </Alert>
+        ))}
     </div>
   );
 }
