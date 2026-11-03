@@ -1,4 +1,7 @@
+import Link from "next/link";
+import { Printer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { BarisRincian, DataRincian } from "@/lib/bon-stok/rincian";
@@ -55,7 +58,7 @@ function Bagian({ judul, baris }: { judul: string; baris: BarisRincian[] }) {
 }
 
 // Tab Rincian /admin/bon-stok: hanya tampilan layar. Angka dihitung di server (src/lib/bon-stok/rincian.ts).
-export function TabelRincian({ data }: { data: DataRincian }) {
+export function TabelRincian({ data, tanggal }: { data: DataRincian; tanggal: string }) {
   if (!data.rokok.length && !data.gonusa.length) {
     return (
       <Card>
@@ -67,10 +70,19 @@ export function TabelRincian({ data }: { data: DataRincian }) {
   const j = data.jumlah_rokok;
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif, maksimal Total bon. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
-        produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 flex-1 basis-80 text-sm text-muted-foreground">
+          Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif, maksimal Total bon. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
+          produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
+        </p>
+        {data.rokok.some((b) => b.total_bon > 0) && (
+          <Button asChild size="sm">
+            <Link href={`/cetak/rincian?tanggal=${tanggal}&cetak=1`} target="_blank">
+              <Printer /> Cetak
+            </Link>
+          </Button>
+        )}
+      </div>
       <div className="overflow-x-auto rounded-md border">
         <Table className="min-w-[860px]">
           <TableHeader>

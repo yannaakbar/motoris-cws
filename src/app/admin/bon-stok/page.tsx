@@ -226,7 +226,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
       )}
       {tab === "rincian" &&
         (rincian ? (
-          <TabelRincian data={rincian} />
+          <TabelRincian data={rincian} tanggal={tanggal} />
         ) : (
           <Alert variant="destructive">
             <AlertDescription>Rincian bon gagal dimuat. Muat ulang halaman.</AlertDescription>

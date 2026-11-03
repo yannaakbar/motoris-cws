@@ -9,6 +9,8 @@ type Pecah = NonNullable<BarisCetakStok["bawaan_pecah"]>;
 export type BarisRincian = {
   produk_id: string;
   nama: string;
+  /** Nama cetak (fallback nama), untuk lembar cetak. */
+  label: string;
   satuan: string;
   /** Flat total hari itu; null bila produk tidak punya flat gudang. Hanya pembanding. */
   flat_gudang: number | null;
@@ -75,6 +77,7 @@ export async function muatRincianBon(supabase: Klien, tanggal: string, produk: P
         const rincian: BarisRincian = {
           produk_id: p.id,
           nama: b.nama,
+          label: b.label,
           satuan: b.satuan,
           flat_gudang: b.flat_total,
           peringatan: b.peringatan,
