@@ -2856,4 +2856,102 @@ select pg_temp.cek((select bool_and((e ->> 'stok_awal')::int = (e ->> 'penjualan
 commit;
 set uji.hari_ini = '2026-11-06';
 
+-- 25. Tabel penambahan: set_penambahan (0026, keputusan No. 34)
+-- Tanggal: Senin 18 Mar 2030 (tanpa periode KPI), Sabtu 23 & Minggu 24 Mar 2030, Senin 1 Apr 2030 (periode ditutup).
+-- Motoris & helper dari bagian 23.
+set uji.hari_ini = '2030-03-18';
+create or replace function pg_temp.set25(p_n int, p_kode text, p_qty int, p_tanggal date default '2030-03-18') returns jsonb language sql as $$
+  select public.set_penambahan(pg_temp.mot(p_n), pg_temp.pid(p_kode), p_tanggal, p_qty);
+$$;
+create or replace function pg_temp.baris25(p_n int, p_kode text, p_tanggal date default '2030-03-18') returns table (jumlah bigint, total bigint) language sql as $$
+  select count(*), coalesce(sum(qty), 0) from public.stok_mutasi
+  where karyawan_id = pg_temp.mot(p_n) and produk_id = pg_temp.pid(p_kode) and tanggal = p_tanggal and jenis = 'penambahan';
+$$;
+create or replace function pg_temp.audit25(p_aksi text, p_n int, p_kode text) returns bigint language sql as $$
+  select count(*) from public.audit_log
+  where tabel = 'stok_mutasi' and aksi = p_aksi and oleh = '00000000-0000-0000-0000-0000000000a1'
+    and coalesce(data_lama, data_baru) ->> 'jenis' = 'penambahan'
+    and coalesce(data_lama, data_baru) ->> 'tanggal' = '2030-03-18'
+    and coalesce(data_lama, data_baru) ->> 'karyawan_id' = pg_temp.mot(p_n)::text
+    and coalesce(data_lama, data_baru) ->> 'produk_id' = pg_temp.pid(p_kode)::text;
+$$;
+
+select pg_temp.cek(
+  (select has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+      and p.prosecdef and p.proconfig @> array['search_path=""']
+   from pg_proc p where p.proname = 'set_penambahan' and p.pronamespace = 'public'::regnamespace),
+  'set_penambahan: security definer, search_path kosong, grant authenticated, tanpa anon');
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+
+select public.generate_bon_awal('2030-03-18', jsonb_build_array(pg_temp.item23('DSP', 30, '210')), pg_temp.mot_semua(5));
+
+-- Nilai absolut, bukan ditambahkan.
+select pg_temp.cek((pg_temp.set25(1, 'DSP', 10) ->> 'penambahan') = '10', 'Set 10: penambahan 10');
+select pg_temp.cek((select (jumlah, total) = (1::bigint, 10::bigint) from pg_temp.baris25(1, 'DSP')), 'Set 10: satu baris qty 10');
+select pg_temp.cek(pg_temp.audit25('UPDATE', 1, 'DSP') = 0, 'Input pertama tidak masuk audit_log (keputusan No. 19)');
+select pg_temp.cek((select dibuat_oleh = '00000000-0000-0000-0000-0000000000a1' from public.stok_mutasi
+                    where karyawan_id = pg_temp.mot(1) and produk_id = pg_temp.pid('DSP') and tanggal = '2030-03-18' and jenis = 'penambahan'),
+  'Input pertama membawa dibuat_oleh admin');
+select pg_temp.cek((pg_temp.set25(1, 'DSP', 15) ->> 'sisa') = '45', 'Ubah 15: sisa = 30 + 15');
+select pg_temp.cek((select (jumlah, total) = (1::bigint, 15::bigint) from pg_temp.baris25(1, 'DSP')), 'Ubah 15: total 15 (bukan 25), tetap satu baris');
+select pg_temp.cek(pg_temp.audit25('UPDATE', 1, 'DSP') = 1, 'Ubah 15 tercatat di audit_log');
+select pg_temp.set25(1, 'DSP', 15);
+select pg_temp.cek(pg_temp.audit25('UPDATE', 1, 'DSP') = 1, 'Nilai sama tidak menulis audit');
+
+-- Set 0 menghapus.
+select pg_temp.cek((pg_temp.set25(1, 'DSP', 0) ->> 'penambahan') = '0', 'Set 0: penambahan 0');
+select pg_temp.cek((select jumlah = 0 from pg_temp.baris25(1, 'DSP')), 'Set 0: baris penambahan terhapus');
+select pg_temp.cek(pg_temp.audit25('DELETE', 1, 'DSP') = 1, 'Set 0 tercatat di audit_log');
+select pg_temp.cek((pg_temp.set25(1, 'DSP', 0) ->> 'bon_awal') = '30', 'Set 0 tanpa baris: tidak galat, bon awal utuh');
+
+-- Beberapa baris lama digabung; nilai lama tersimpan di audit.
+select pg_temp.tambah23('2030-03-18', 2, 'DSP', 4);
+select pg_temp.tambah23('2030-03-18', 2, 'DSP', 6);
+select pg_temp.tambah23('2030-03-18', 2, 'DSP', 7);
+select pg_temp.set25(2, 'DSP', 12);
+select pg_temp.cek((select (jumlah, total) = (1::bigint, 12::bigint) from pg_temp.baris25(2, 'DSP')), 'Tiga baris lama digabung jadi satu baris qty 12');
+select pg_temp.cek(pg_temp.audit25('UPDATE', 2, 'DSP') = 1 and pg_temp.audit25('DELETE', 2, 'DSP') = 2, 'Penggabungan tercatat: 1 UPDATE + 2 DELETE');
+
+-- Di luar bon awal boleh; baris bon_awal tidak dibuat (keputusan No. 20). Motoris 6 tidak di-generate.
+select pg_temp.cek((pg_temp.set25(6, 'LBD', 8) ->> 'sisa') = '8', 'Produk di luar bon awal: boleh, sisa 8');
+select pg_temp.cek(not exists (select 1 from public.stok_mutasi where karyawan_id = pg_temp.mot(6) and produk_id = pg_temp.pid('LBD')
+                               and tanggal = '2030-03-18' and jenis = 'bon_awal'),
+  'Produk di luar bon awal: baris bon_awal tidak dibuat');
+
+-- Sudah terjual: tidak boleh membuat sisa < 0.
+select pg_temp.jual23('2030-03-18', 6, 'LBD', 5);
+select pg_temp.harus_gagal($$select pg_temp.set25(6, 'LBD', 4)$$, '%sisa menjadi -1%', 'Penambahan baru membuat sisa < 0 ditolak');
+select pg_temp.harus_gagal($$select pg_temp.set25(6, 'LBD', 0)$$, '%sisa menjadi -5%', 'Set 0 saat sudah terjual ditolak');
+select pg_temp.cek((select (jumlah, total) = (1::bigint, 8::bigint) from pg_temp.baris25(6, 'LBD')), 'Penolakan tidak mengubah data');
+select pg_temp.cek((pg_temp.set25(6, 'LBD', 5) ->> 'sisa') = '0', 'Turun sampai sama dengan terjual: boleh, sisa 0');
+
+-- Tanggal & periode.
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 5, '2030-03-23')$$, '%Sabtu/Minggu%', 'Sabtu ditolak');
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 5, '2030-03-24')$$, '%Sabtu/Minggu%', 'Minggu ditolak');
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 5, '2030-04-01')$$, '%sudah ditutup%', 'Periode ditutup ditolak');
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 0, '2030-04-01')$$, '%sudah ditutup%', 'Periode ditutup: set 0 tanpa baris juga ditolak');
+
+-- Produk & karyawan.
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', -1)$$, '%bilangan bulat%', 'Qty negatif ditolak');
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 1000001)$$, '%bilangan bulat%', 'Qty terlalu besar ditolak');
+select pg_temp.harus_gagal($$select public.set_penambahan(pg_temp.mot(1), pg_temp.pid('DSP'), '2030-03-18', null)$$, '%bilangan bulat%', 'Qty kosong ditolak');
+update public.produk set is_active = false where kode = 'SC';
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'SC', 5)$$, '%nonaktif%', 'Produk nonaktif ditolak');
+update public.produk set is_active = true where kode = 'SC';
+select pg_temp.harus_gagal($$select public.set_penambahan('00000000-0000-0000-0000-0000000000a1', pg_temp.pid('DSP'), '2030-03-18', 5)$$,
+  '%bukan motoris aktif%', 'Admin bukan motoris ditolak');
+update public.profiles set status = 'nonaktif' where id = pg_temp.mot(7);
+select pg_temp.harus_gagal($$select pg_temp.set25(7, 'DSP', 5)$$, '%bukan motoris aktif%', 'Motoris nonaktif ditolak');
+update public.profiles set status = 'aktif' where id = pg_temp.mot(7);
+
+-- Motoris tidak bisa memanggil.
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000201';
+select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 5)$$, '%Akses ditolak%', 'Motoris tidak bisa memanggil set_penambahan');
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+rollback;
+set uji.hari_ini = '2026-11-06';
+
 \echo SEMUA UJI LULUS

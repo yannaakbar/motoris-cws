@@ -6,7 +6,9 @@ import { PemilihTanggal } from "@/components/admin/bon-stok/pemilih-tanggal";
 import { RingkasanBon } from "@/components/admin/bon-stok/ringkasan-bon";
 import { TabelBonKaryawan } from "@/components/admin/bon-stok/tabel-bon-karyawan";
 import { TabelFlatTotal } from "@/components/admin/bon-stok/tabel-flat-total";
+import { TabelPenambahan } from "@/components/admin/bon-stok/tabel-penambahan";
 import { TabelRincian } from "@/components/admin/bon-stok/tabel-rincian";
+import { TabelSettingJatah } from "@/components/admin/bon-stok/tabel-setting-jatah";
 import { TabelSisaPembawaan } from "@/components/admin/bon-stok/tabel-sisa-pembawaan";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { wajibPeran } from "@/lib/auth/sesi";
@@ -32,7 +34,9 @@ export const metadata: Metadata = { title: "Bon Stok" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const TAB = [
+  { id: "setting", label: "Setting jatah" },
   { id: "bon-awal", label: "Bon awal" },
+  { id: "penambahan", label: "Penambahan" },
   { id: "karyawan", label: "Per karyawan" },
   { id: "flat", label: "Flat total" },
   { id: "sisa", label: "Sisa pembawaan" },
@@ -168,13 +172,27 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
         ))}
       </nav>
 
+      {tab === "setting" && <TabelSettingJatah produk={produkAktif} />}
       {tab === "bon-awal" && (
         <FormGenerateBon
           key={`${tanggal}:${versi}`}
           tanggal={tanggal}
+          hariIni={hariIniJakarta()}
           libur={libur}
           produk={produkAktif}
           motoris={motorisAktif}
+          bonAwal={bonAwal.data}
+          bonHarian={bonHarian.data}
+        />
+      )}
+      {tab === "penambahan" && (
+        <TabelPenambahan
+          key={tanggal}
+          tanggal={tanggal}
+          libur={libur}
+          motoris={motorisTabel}
+          produk={semuaProduk}
+          stok={stok.data}
           bonAwal={bonAwal.data}
           bonHarian={bonHarian.data}
         />

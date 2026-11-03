@@ -7,10 +7,14 @@ import { createClient } from "@/lib/supabase/server";
 import {
   skemaGenerateBon,
   skemaHapusPenambahan,
+  skemaSetPenambahan,
+  skemaSettingJatah,
   skemaSimpanBonKaryawan,
   skemaSisaPembawaan,
   skemaUbahFlatTotal,
   type InputGenerateBon,
+  type InputSetPenambahan,
+  type InputSettingJatah,
   type InputSimpanBonKaryawan,
   type InputSisaPembawaan,
   type InputUbahFlatTotal,
@@ -20,11 +24,13 @@ export type HasilAksiBon = { ok: true; pesan: string } | { ok: false; pesan: str
 
 type InfoGalat = { code?: string; message?: string; details?: string | null };
 
-function gagal(pesan: string): HasilAksiBon {
+type Gagal = { ok: false; pesan: string };
+
+function gagal(pesan: string): Gagal {
   return { ok: false, pesan };
 }
 
-function galatDb(langkah: string, error: InfoGalat): HasilAksiBon {
+function galatDb(langkah: string, error: InfoGalat): Gagal {
   // Pesan P0001/P0002 ditulis ramah di fungsi Postgres (mis. "D SUPER: sisa menjadi -1 (...). Bon awal minimal 5.").
   if (error.code === "P0001" || error.code === "P0002") return gagal(error.message ?? PESAN_GALAT_SISTEM);
   if (error.code === "23514" || error.code === "22P02") return gagal("Ada jumlah yang tidak valid. Periksa kembali.");
@@ -38,7 +44,7 @@ function galatDb(langkah: string, error: InfoGalat): HasilAksiBon {
   return gagal(PESAN_GALAT_SISTEM);
 }
 
-function galatZod(issues: { message: string }[]): HasilAksiBon {
+function galatZod(issues: { message: string }[]): Gagal {
   return gagal(issues[0]?.message ?? "Data tidak valid.");
 }
 
@@ -103,6 +109,45 @@ export async function hapusPenambahan(input: { id: string }): Promise<HasilAksiB
   if (error) return galatDb("hapus penambahan", error);
   revalidasi();
   return { ok: true, pesan: "Penambahan dihapus." };
+}
+
+// ---------- Simpan otomatis per sel (keputusan No. 34) ----------
+// Tanpa revalidatePath: halaman tidak dirender ulang di tiap sel agar fokus tidak hilang.
+// Semua halaman dinamis (cookie sesi), jadi tab lain tetap mengambil data baru saat dibuka.
+export async function setPenambahan(input: InputSetPenambahan): Promise<{ ok: true; penambahan: number } | Gagal> {
+  await wajibPeran("admin");
+  const hasil = skemaSetPenambahan.safeParse(input);
+  if (!hasil.success) return galatZod(hasil.error.issues);
+  const { karyawan_id, produk_id, tanggal, qty } = hasil.data;
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("set_penambahan", {
+    p_karyawan_id: karyawan_id,
+    p_produk_id: produk_id,
+    p_tanggal: tanggal,
+    p_qty: qty,
+  });
+  if (error || !data) return galatDb("set penambahan", error ?? {});
+  return { ok: true, penambahan: (data as { penambahan: number }).penambahan };
+}
+
+export async function simpanSettingJatah(input: InputSettingJatah): Promise<HasilAksiBon> {
+  await wajibPeran("admin");
+  const hasil = skemaSettingJatah.safeParse(input);
+  if (!hasil.success) return galatZod(hasil.error.issues);
+  const d = hasil.data;
+
+  const supabase = await createClient();
+  let kueri = supabase
+    .from("produk")
+    // Satu statement: mematikan Flat sekaligus mengosongkan flat gudang (constraint produk_flat_total_gudang_flat).
+    .update(d.kolom === "is_flat" ? { is_flat: d.nilai, ...(d.nilai ? {} : { flat_total_gudang: null }) } : { [d.kolom]: d.nilai })
+    .eq("id", d.produk_id);
+  if (d.kolom === "flat_total_gudang") kueri = kueri.eq("is_flat", true);
+  const { data, error } = await kueri.select("id").maybeSingle();
+  if (error) return galatDb("simpan setting jatah", error);
+  if (!data) return gagal(d.kolom === "flat_total_gudang" ? "Flat gudang hanya untuk produk flat." : "Produk tidak ditemukan. Muat ulang halaman.");
+  return { ok: true, pesan: "Tersimpan." };
 }
 
 // ---------- Flat total per tanggal (keputusan No. 32) ----------
