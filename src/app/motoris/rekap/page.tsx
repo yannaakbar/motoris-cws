@@ -80,7 +80,8 @@ export default async function HalamanRekap() {
         <p className="rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">Rekap hari ini sudah terkirim. Ubah isian lalu kirim lagi untuk memperbaiki.</p>
       )}
       <FormRekapMotoris
-        key={form.rekapId ?? "baru"}
+        // Per tanggal, bukan per rekapId: simpan pertama tidak boleh me-remount form (dialog hasil hilang).
+        key={tanggal}
         produk={form.produk}
         nplus={form.nplus}
         awal={form.awal}

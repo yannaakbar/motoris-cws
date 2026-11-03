@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { CloudOff, Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
+import { DialogHasilRekap, type HasilDialog } from "@/components/rekap/dialog-hasil-rekap";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ import {
   type FieldAngka,
   type IsianRekap,
   type ProdukRekap,
+  type RingkasanRekap,
 } from "@/lib/validasi/rekap";
 
 type ProdukNplus = { id: string; nama: string; tersedia: number };
@@ -39,9 +41,22 @@ type Props = {
   labelKirim?: string;
   /** Motoris: rekap tanggal ini dikunci admin (keputusan No. 25). Server tetap menolak. */
   terkunci?: boolean;
-  kirim: (data: DataRekap, alasan: string) => Promise<HasilAksi>;
+  /** Motoris: hasil dari server tampil di dialog, form tetap terbuka. Tanpa ini = toast. */
+  dialogHasil?: boolean;
+  kirim: (data: DataRekap, alasan: string) => Promise<HasilAksi & { ringkasan?: RingkasanRekap | null }>;
   onBerhasil?: () => void;
 };
+
+const BATAS_TUNGGU_MS = 30_000;
+const PESAN_TANPA_KONEKSI = "Tidak ada koneksi internet. Data belum terkirim, coba kirim lagi.";
+
+/** Sinyal lemah bisa membuat request menggantung tanpa galat; anggap gagal setelah batas tunggu. */
+function denganBatasTunggu<T>(janji: Promise<T>): Promise<T> {
+  return new Promise((selesai, gagal) => {
+    const timer = setTimeout(() => gagal(new Error("Server tidak menjawab")), BATAS_TUNGGU_MS);
+    janji.then(selesai, gagal).finally(() => clearTimeout(timer));
+  });
+}
 
 type Draft = { isian: IsianRekap; disimpan: string };
 
@@ -101,11 +116,12 @@ function FieldAngkaInput({
   );
 }
 
-export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelKirim = "Kirim rekap", terkunci = false, kirim, onBerhasil }: Props) {
+export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelKirim = "Kirim rekap", terkunci = false, dialogHasil, kirim, onBerhasil }: Props) {
   const [isian, setIsian] = useState<IsianRekap>(() => (awal ? dataKeIsian(awal) : ISIAN_KOSONG));
   const [alasan, setAlasan] = useState("");
   const [draftDari, setDraftDari] = useState<string | null>(null);
   const [galatServer, setGalatServer] = useState<{ pesan: string; produkId?: string } | null>(null);
+  const [hasilDialog, setHasilDialog] = useState<HasilDialog | null>(null);
   const [sedangKirim, mulai] = useTransition();
 
   // Draft offline: dimuat setelah mount (localStorage hanya ada di browser).
@@ -175,6 +191,7 @@ export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelK
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (sedangKirim) return;
     const cek = skemaDataRekap.safeParse(data);
     if (!cek.success) {
       toast.error(cek.error.issues[0]?.message ?? "Data rekap tidak valid.");
@@ -189,14 +206,18 @@ export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelK
       return;
     }
     mulai(async () => {
-      let hasil: HasilAksi;
+      let hasil: Awaited<ReturnType<Props["kirim"]>>;
       try {
-        hasil = await kirim(cek.data, alasan.trim());
+        hasil = await denganBatasTunggu(kirim(cek.data, alasan.trim()));
       } catch {
         // Gagal jaringan (sinyal hilang): simpan draft, kirim manual nanti.
         if (kunciDraft) {
           tulisDraft(kunciDraft, isian);
           setDraftDari(new Date().toISOString());
+        }
+        if (dialogHasil) {
+          setHasilDialog({ ok: false, pesan: PESAN_TANPA_KONEKSI });
+        } else if (kunciDraft) {
           toast.error("Sinyal hilang. Rekap disimpan sebagai draft di HP ini; tekan Kirim lagi saat online.", { duration: 10000 });
         } else {
           toast.error("Gagal terhubung ke server. Coba lagi.");
@@ -205,12 +226,19 @@ export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelK
       }
       if (!hasil.ok) {
         setGalatServer({ pesan: hasil.pesan, produkId: hasil.produkId });
-        toast.error(hasil.pesan, { duration: 10000 });
+        if (dialogHasil) setHasilDialog({ ok: false, pesan: hasil.pesan });
+        else toast.error(hasil.pesan, { duration: 10000 });
         return;
       }
       if (kunciDraft) hapusDraft(kunciDraft);
       setDraftDari(null);
-      toast.success(hasil.pesan);
+      if (dialogHasil) {
+        // Form tetap terbuka menampilkan data yang tersimpan.
+        setIsian(dataKeIsian(cek.data));
+        setHasilDialog({ ok: true, ringkasan: hasil.ringkasan ?? null });
+      } else {
+        toast.success(hasil.pesan);
+      }
       onBerhasil?.();
     });
   }
@@ -221,143 +249,146 @@ export function FormRekap({ produk, nplus, awal, kunciDraft, butuhAlasan, labelK
   ] as const;
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      {draftDari && (
-        <Alert className="border-warning">
-          <CloudOff className="text-warning" />
-          <AlertTitle>Draft belum terkirim</AlertTitle>
-          <AlertDescription>
-            Disimpan di HP ini pukul {formatJam.format(new Date(draftDari))}. Periksa lalu tekan {labelKirim}.
-          </AlertDescription>
-        </Alert>
-      )}
+    <form onSubmit={submit}>
+      <fieldset disabled={sedangKirim} className="min-w-0 space-y-4">
+        {draftDari && (
+          <Alert className="border-warning">
+            <CloudOff className="text-warning" />
+            <AlertTitle>Draft belum terkirim</AlertTitle>
+            <AlertDescription>
+              Disimpan di HP ini pukul {formatJam.format(new Date(draftDari))}. Periksa lalu tekan {labelKirim}.
+            </AlertDescription>
+          </Alert>
+        )}
 
-      <Card className="gap-3 py-4">
-        <CardHeader className="px-4">
-          <CardTitle className="text-base">Kunjungan</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-3 gap-2 px-4">
-          <FieldAngkaInput id="call" label="Call" value={isian.call} onChange={(v) => ubahField("call", v)} />
-          <FieldAngkaInput id="ec_p1" label="EC P1" value={isian.ec_p1} onChange={(v) => ubahField("ec_p1", v)} />
-          <FieldAngkaInput id="ec_p2" label="EC P2" value={isian.ec_p2} onChange={(v) => ubahField("ec_p2", v)} />
-        </CardContent>
-      </Card>
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-base">Kunjungan</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-3 gap-2 px-4">
+            <FieldAngkaInput id="call" label="Call" value={isian.call} onChange={(v) => ubahField("call", v)} />
+            <FieldAngkaInput id="ec_p1" label="EC P1" value={isian.ec_p1} onChange={(v) => ubahField("ec_p1", v)} />
+            <FieldAngkaInput id="ec_p2" label="EC P2" value={isian.ec_p2} onChange={(v) => ubahField("ec_p2", v)} />
+          </CardContent>
+        </Card>
 
-      {kategori.map((kat) => {
-        const daftar = produk.filter((p) => p.kategori === kat.id);
-        if (!daftar.length) return null;
-        return (
-          <section key={kat.id} className="space-y-2">
-            <h2 className="text-sm font-semibold text-muted-foreground uppercase">{kat.label}</h2>
-            <ul className="space-y-2">
-              {daftar.map((p) => {
-                const i = isian.items[p.id] ?? { ec: "", qty: "" };
-                const galat = galatProduk.get(p.id);
-                const qty = Number(i.qty || 0);
-                return (
-                  <li key={p.id} className={cn("rounded-lg border bg-background p-3", galat && "border-destructive")}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium">{p.nama}</span>
-                          {p.prioritas && <Badge className="bg-accent text-accent-foreground">{LABEL_PRIORITAS[p.prioritas]}</Badge>}
+        {kategori.map((kat) => {
+          const daftar = produk.filter((p) => p.kategori === kat.id);
+          if (!daftar.length) return null;
+          return (
+            <section key={kat.id} className="space-y-2">
+              <h2 className="text-sm font-semibold text-muted-foreground uppercase">{kat.label}</h2>
+              <ul className="space-y-2">
+                {daftar.map((p) => {
+                  const i = isian.items[p.id] ?? { ec: "", qty: "" };
+                  const galat = galatProduk.get(p.id);
+                  const qty = Number(i.qty || 0);
+                  return (
+                    <li key={p.id} className={cn("rounded-lg border bg-background p-3", galat && "border-destructive")}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium">{p.nama}</span>
+                            {p.prioritas && <Badge className="bg-accent text-accent-foreground">{LABEL_PRIORITAS[p.prioritas]}</Badge>}
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            tersedia {formatBulat(p.tersedia)} {p.satuan}
+                            {p.kategori === "rokok" && qty > 0 && p.harga ? ` · ${formatRupiah(qty * p.harga)}` : ""}
+                          </p>
                         </div>
-                        <p className="text-xs text-muted-foreground">
-                          tersedia {formatBulat(p.tersedia)} {p.satuan}
-                          {p.kategori === "rokok" && qty > 0 && p.harga ? ` · ${formatRupiah(qty * p.harga)}` : ""}
-                        </p>
                       </div>
-                    </div>
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      <div className="grid gap-1">
-                        <Label htmlFor={`ec-${p.id}`} className="text-xs text-muted-foreground">
-                          EC
-                        </Label>
-                        <Input
-                          id={`ec-${p.id}`}
-                          inputMode="numeric"
-                          value={i.ec}
-                          onChange={(e) => ubahItem(p.id, "ec", e.target.value)}
-                          placeholder="0"
-                          aria-invalid={!!galat}
-                          className="h-11 text-right text-base tabular-nums"
-                        />
+                      <div className="mt-2 grid grid-cols-2 gap-2">
+                        <div className="grid gap-1">
+                          <Label htmlFor={`ec-${p.id}`} className="text-xs text-muted-foreground">
+                            EC
+                          </Label>
+                          <Input
+                            id={`ec-${p.id}`}
+                            inputMode="numeric"
+                            value={i.ec}
+                            onChange={(e) => ubahItem(p.id, "ec", e.target.value)}
+                            placeholder="0"
+                            aria-invalid={!!galat}
+                            className="h-11 text-right text-base tabular-nums"
+                          />
+                        </div>
+                        <div className="grid gap-1">
+                          <Label htmlFor={`qty-${p.id}`} className="text-xs text-muted-foreground">
+                            QTY ({p.satuan})
+                          </Label>
+                          <Input
+                            id={`qty-${p.id}`}
+                            inputMode="numeric"
+                            value={i.qty}
+                            onChange={(e) => ubahItem(p.id, "qty", e.target.value)}
+                            placeholder="0"
+                            aria-invalid={!!galat}
+                            className="h-11 text-right text-base tabular-nums"
+                          />
+                        </div>
                       </div>
-                      <div className="grid gap-1">
-                        <Label htmlFor={`qty-${p.id}`} className="text-xs text-muted-foreground">
-                          QTY ({p.satuan})
-                        </Label>
-                        <Input
-                          id={`qty-${p.id}`}
-                          inputMode="numeric"
-                          value={i.qty}
-                          onChange={(e) => ubahItem(p.id, "qty", e.target.value)}
-                          placeholder="0"
-                          aria-invalid={!!galat}
-                          className="h-11 text-right text-base tabular-nums"
-                        />
-                      </div>
-                    </div>
-                    {galat && <p className="mt-1.5 text-xs text-destructive">{galat}</p>}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
-      {!produk.length && (
-        <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Tidak ada produk ber-stok pada tanggal ini.</p>
-      )}
+                      {galat && <p className="mt-1.5 text-xs text-destructive">{galat}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
+        {!produk.length && (
+          <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Tidak ada produk ber-stok pada tanggal ini.</p>
+        )}
 
-      <Card className="gap-3 py-4">
-        <CardHeader className="px-4">
-          <CardTitle className="text-base">Setoran</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-3 px-4">
-          <div className="col-span-2 rounded-md bg-muted p-3">
-            <p className="text-xs text-muted-foreground">Total rokok (perkiraan)</p>
-            <p className="text-lg font-semibold tabular-nums">
-              {formatRupiah(totalNominal)} <span className="text-sm font-normal text-muted-foreground">· {formatBulat(totalQtyRokok)} bks</span>
-            </p>
-          </div>
-          <div className="col-span-2">
-            <FieldAngkaInput id="tunai_gonusa" label="Setoran tunai Gonusa (Rp)" rupiah value={isian.tunai_gonusa} onChange={(v) => ubahField("tunai_gonusa", v)} />
-          </div>
-          {nplus && (
-            <div className="col-span-2">
-              <FieldAngkaInput
-                id="nplus"
-                label={`N+ ${nplus.nama}`}
-                value={isian.nplus}
-                onChange={(v) => ubahField("nplus", v)}
-                keterangan={`Barang bonus, tidak dihitung penjualan. Tersedia ${formatBulat(nplus.tersedia)}.`}
-              />
-              {nplusLebih && <p className="mt-1 text-xs text-destructive">N+ melebihi stok {nplus.nama}.</p>}
+        <Card className="gap-3 py-4">
+          <CardHeader className="px-4">
+            <CardTitle className="text-base">Setoran</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-2 gap-3 px-4">
+            <div className="col-span-2 rounded-md bg-muted p-3">
+              <p className="text-xs text-muted-foreground">Total rokok (perkiraan)</p>
+              <p className="text-lg font-semibold tabular-nums">
+                {formatRupiah(totalNominal)} <span className="text-sm font-normal text-muted-foreground">· {formatBulat(totalQtyRokok)} bks</span>
+              </p>
             </div>
-          )}
-          <FieldAngkaInput id="transfer" label="Transfer (Rp)" rupiah value={isian.transfer} onChange={(v) => ubahField("transfer", v)} />
-          <FieldAngkaInput id="biaya" label="Biaya (Rp)" rupiah value={isian.biaya} onChange={(v) => ubahField("biaya", v)} />
-        </CardContent>
-      </Card>
+            <div className="col-span-2">
+              <FieldAngkaInput id="tunai_gonusa" label="Setoran tunai Gonusa (Rp)" rupiah value={isian.tunai_gonusa} onChange={(v) => ubahField("tunai_gonusa", v)} />
+            </div>
+            {nplus && (
+              <div className="col-span-2">
+                <FieldAngkaInput
+                  id="nplus"
+                  label={`N+ ${nplus.nama}`}
+                  value={isian.nplus}
+                  onChange={(v) => ubahField("nplus", v)}
+                  keterangan={`Barang bonus, tidak dihitung penjualan. Tersedia ${formatBulat(nplus.tersedia)}.`}
+                />
+                {nplusLebih && <p className="mt-1 text-xs text-destructive">N+ melebihi stok {nplus.nama}.</p>}
+              </div>
+            )}
+            <FieldAngkaInput id="transfer" label="Transfer (Rp)" rupiah value={isian.transfer} onChange={(v) => ubahField("transfer", v)} />
+            <FieldAngkaInput id="biaya" label="Biaya (Rp)" rupiah value={isian.biaya} onChange={(v) => ubahField("biaya", v)} />
+          </CardContent>
+        </Card>
 
-      {butuhAlasan && (
-        <div className="grid gap-1.5">
-          <Label htmlFor="alasan-rekap">Alasan koreksi</Label>
-          <Textarea id="alasan-rekap" value={alasan} onChange={(e) => setAlasan(e.target.value)} maxLength={200} placeholder="Mis. rekap terlewat, salah input QTY" />
-        </div>
-      )}
+        {butuhAlasan && (
+          <div className="grid gap-1.5">
+            <Label htmlFor="alasan-rekap">Alasan koreksi</Label>
+            <Textarea id="alasan-rekap" value={alasan} onChange={(e) => setAlasan(e.target.value)} maxLength={200} placeholder="Mis. rekap terlewat, salah input QTY" />
+          </div>
+        )}
 
-      {galatServer && !galatServer.produkId && (
-        <Alert variant="destructive">
-          <AlertDescription>{galatServer.pesan}</AlertDescription>
-        </Alert>
-      )}
+        {galatServer && !galatServer.produkId && (
+          <Alert variant="destructive">
+            <AlertDescription>{galatServer.pesan}</AlertDescription>
+          </Alert>
+        )}
 
-      <Button type="submit" className="h-12 w-full text-base" disabled={sedangKirim || terkunci}>
-        {sedangKirim ? <Loader2 className="animate-spin" /> : <Send />}
-        {labelKirim}
-      </Button>
+        <Button type="submit" className="h-12 w-full text-base" disabled={sedangKirim || terkunci}>
+          {sedangKirim ? <Loader2 className="animate-spin" /> : <Send />}
+          {sedangKirim ? "Menyimpan…" : labelKirim}
+        </Button>
+      </fieldset>
+      <DialogHasilRekap hasil={hasilDialog} onTutup={() => setHasilDialog(null)} />
     </form>
   );
 }

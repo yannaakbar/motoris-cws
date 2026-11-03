@@ -23,6 +23,7 @@ export function FormRekapMotoris({ produk, nplus, awal, kunciDraft, terkunci }: 
       kunciDraft={kunciDraft}
       labelKirim={awal ? "Kirim perubahan" : "Kirim rekap"}
       terkunci={terkunci}
+      dialogHasil
       kirim={(data) => simpanRekapHarian(data)}
       onBerhasil={() => router.refresh()}
     />

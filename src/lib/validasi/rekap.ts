@@ -136,6 +136,16 @@ export function dataKeIsian(data: DataRekap): IsianRekap {
   };
 }
 
+/** Ringkasan rekap yang tersimpan, dibaca server setelah simpan (dialog motoris). */
+export type RingkasanRekap = {
+  tanggal: string;
+  call: number;
+  total_qty_rokok: number;
+  total_nominal_rokok: number;
+  tunai_gonusa: number;
+  diperbarui: boolean;
+};
+
 export type KolomRekapTotal = {
   id: string;
   karyawan_id: string;
