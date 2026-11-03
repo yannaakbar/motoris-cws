@@ -26,11 +26,11 @@ function Bagian({ judul, baris }: { judul: string; baris: BarisRincian[] }) {
           <TableCell className="text-right text-muted-foreground tabular-nums">{b.flat_gudang == null ? "-" : formatBulat(b.flat_gudang)}</TableCell>
           <SelAngka nilai={b.bon_awal} />
           <SelAngka nilai={b.penambahan} />
-          <SelAngka nilai={b.sisa_pembawaan} />
           <TableCell className="text-right font-medium tabular-nums">
             {formatBulat(b.total_bon)}
             {!b.bks && <span className="font-normal text-muted-foreground"> {b.satuan}</span>}
           </TableCell>
+          <SelAngka nilai={b.sisa_pembawaan} />
           <TableCell className="text-right tabular-nums">
             {b.minta_gudang == null ? (
               "-"
@@ -63,7 +63,7 @@ export function TabelRincian({ data }: { data: DataRincian }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Total bon = Bon awal + Penambahan + Sisa Pembawaan. Minta ke gudang = Total bon − Flat gudang bila positif. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
+        Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
         produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
       </p>
       <div className="overflow-x-auto rounded-md border">
@@ -74,8 +74,8 @@ export function TabelRincian({ data }: { data: DataRincian }) {
               <TableHead className="text-right">Flat gudang</TableHead>
               <TableHead className="text-right">Bon awal</TableHead>
               <TableHead className="text-right">Penambahan</TableHead>
-              <TableHead className="text-right">Sisa Pembawaan</TableHead>
               <TableHead className="text-right">Total bon</TableHead>
+              <TableHead className="text-right">Sisa Pembawaan</TableHead>
               <TableHead className="text-right">Minta ke gudang</TableHead>
               <TableHead className="text-right">Bal</TableHead>
               <TableHead className="text-right">Slop</TableHead>
@@ -93,8 +93,8 @@ export function TabelRincian({ data }: { data: DataRincian }) {
                 <SelAngka nilai={j.flat_gudang} tebal />
                 <SelAngka nilai={j.bon_awal} tebal />
                 <SelAngka nilai={j.penambahan} tebal />
-                <SelAngka nilai={j.sisa_pembawaan} tebal />
                 <SelAngka nilai={j.total_bon} tebal />
+                <SelAngka nilai={j.sisa_pembawaan} tebal />
                 <SelAngka nilai={j.minta_gudang} tebal />
                 <SelAngka nilai={j.pecah?.bal} tebal />
                 <SelAngka nilai={j.pecah?.slop} tebal />
