@@ -171,7 +171,15 @@ function kolomKategori(kategori: KategoriProduk): ColumnDef<BarisProduk>[] {
           ) : (
             <span className="whitespace-nowrap">
               Ya · {p.flat_per_motoris} bks/motoris
-              {p.flat_total_gudang != null && ` · total ${p.flat_total_gudang}`}
+              {p.flat_total_gudang != null ? (
+                ` · total ${p.flat_total_gudang}`
+              ) : (
+                p.is_active && (
+                  <Badge variant="outline" className="ml-1.5 border-warning">
+                    total belum diisi
+                  </Badge>
+                )
+              )}
             </span>
           );
         },

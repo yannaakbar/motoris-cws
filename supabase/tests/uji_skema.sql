@@ -2364,7 +2364,7 @@ select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.rekap21(7
   'Setoran hari ini sudah dicetak%', 'Setelah cetak ulang motoris ditolak lagi');
 commit;
 
--- Cetak stok 2 Feb 2027 (PRD 4.7c + keputusan No. 20). Tanpa set role (temp table), klaim admin tetap dipakai is_admin().
+-- Cetak stok 2 Feb 2027 (keputusan No. 20 & 33). Tanpa set role (temp table), klaim admin tetap dipakai is_admin().
 begin;
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
 create temp table _stok21 on commit drop as select public.data_cetak_stok('2027-02-02') as d;
@@ -2372,10 +2372,11 @@ select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'bo
                          = ('30', '3', '20', '10', 'true')
                     from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJF') e),
   'Flat: 3 motoris di-generate × 10 = Stok Awal 30 (Iwan diubah 0 tetap dihitung, penambahan 5 tidak); Σ bon awal 20, selisih 10');
-select pg_temp.cek((select (e ->> 'terjual', e ->> 'nplus', e ->> 'penjualan', e ->> 'sisa', e ->> 'sisa_pembawaan', e ->> 'label')
-                         = ('12', '3', '15', '15', '10', 'UJI FLAT 12')
+select pg_temp.cek((select (e ->> 'terjual', e ->> 'nplus', e ->> 'keluar_ke_motoris', e ->> 'sisa', e ->> 'sisa_pembawaan', e ->> 'penjualan',
+                            e ->> 'penjualan_rekap', e ->> 'selisih_penjualan', e ->> 'peringatan', e ->> 'label')
+                         = ('12', '3', '25', '10', '10', '10', '15', '-5', 'Flat total belum diisi', 'UJI FLAT 12')
                     from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJF') e),
-  'Penjualan = terjual 12 + N+ 3 = 15; Sisa 30 − 15 = 15; Sisa Pembawaan dari bon; label nama cetak');
+  'Sisa = keluar 25 − terjual 12 − N+ 3 = 10; Penjualan = 30 − 10 − 10 = 10; rekap 15, selisih −5; peringatan; label nama cetak');
 select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'flat', e ->> 'penjualan', e ->> 'sisa')
                          = ('25', 'false', '0', '25')
                     from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJN') e),
@@ -2387,11 +2388,11 @@ select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'satuan') = ('4', 'renteng'
                     from _stok21, pg_temp.baris_stok(d, 'gonusa', 'UJK') e),
   'Bagian Gonusa (renteng) terpisah, tanpa pecahan bal/slop');
 select pg_temp.cek((select e -> 'bawaan_pecah' = '{"bal": 0, "slop": 3, "bks": 0}'::jsonb
-                       and e -> 'sisa_pecah' = '{"bal": 0, "slop": 1, "bks": 5}'::jsonb
+                       and e -> 'sisa_pecah' = '{"bal": 0, "slop": 1, "bks": 0}'::jsonb
                     from _stok21, pg_temp.baris_stok(d, 'rokok', 'UJF') e)
                and public._pecah_bks(457, 200) = '{"bal": 2, "slop": 5, "bks": 7}'::jsonb
                and public._pecah_bks(37, null) = '{"bal": null, "slop": 3, "bks": 7}'::jsonb,
-  'Tampilan bantu: 30 → 3 slop, 15 → 1 slop 5 bks; 457 (isi 200) → 2 bal 5 slop 7 bks');
+  'Tampilan bantu: 30 → 3 slop, 10 → 1 slop 0 bks; 457 (isi 200) → 2 bal 5 slop 7 bks');
 select pg_temp.cek((select jsonb_array_length(d -> 'rokok') = 2 from _stok21)
                and (select jsonb_array_length(d -> 'rokok') from (select public.data_cetak_stok('2027-02-06') d) x) = 0,
   'Hanya produk yang punya bon tanggal itu; tanggal tanpa bon kosong');
@@ -2600,23 +2601,23 @@ create temp table _stok23a on commit drop as select public.data_cetak_stok('2030
 grant select on _stok23a to authenticated;
 set local role authenticated;
 select pg_temp.cek((select (e ->> 'flat_total', e ->> 'stok_awal', e ->> 'penjualan', e ->> 'sisa',
-                            e ->> 'keluar_ke_motoris', e ->> 'sisa_di_pgl', e ->> 'lebih_flat_total')
-                         = ('500', '500', '180', '320', '230', '270', '0')
+                            e ->> 'keluar_ke_motoris', e ->> 'penjualan_rekap', e ->> 'selisih_penjualan')
+                         = ('500', '500', '450', '50', '230', '180', '270')
+                       and e -> 'peringatan' = 'null'::jsonb
+                       and not (e ? 'sisa_di_pgl') and not (e ? 'lebih_flat_total')
                     from _stok23a, pg_temp.baris_stok(d, 'rokok', 'AR') e),
-  'ARMOR 500, bon 210, tambah 20, terjual 180: Stok Awal 500, Sisa 320, keluar 230, di PGL 270');
-select pg_temp.cek((select (e ->> 'sisa')::int = (e ->> 'keluar_ke_motoris')::int - (e ->> 'penjualan')::int + (e ->> 'sisa_di_pgl')::int
-                    from _stok23a, pg_temp.baris_stok(d, 'rokok', 'AR') e),
-  'Sisa = sisa di motoris + sisa di PGL');
+  'ARMOR 500, bon 210, tambah 20, terjual 180: Sisa 50, Penjualan 450, rekap 180, selisih +270 (flat belum keluar)');
 select pg_temp.cek((select (e ->> 'flat_total', e ->> 'stok_awal', e ->> 'penjualan', e ->> 'sisa',
-                            e ->> 'keluar_ke_motoris', e ->> 'sisa_di_pgl', e ->> 'lebih_flat_total', e ->> 'jumlah_motoris')
-                         = ('100', '100', '55', '45', '60', '40', '0', '0')
+                            e ->> 'keluar_ke_motoris', e ->> 'selisih_penjualan', e ->> 'jumlah_motoris')
+                         = ('100', '100', '95', '5', '60', '40', '0')
                     from _stok23a, pg_temp.baris_stok(d, 'rokok', 'KT') e)
                and (select pg_temp.baris_stok(d, 'tanpa_bon_awal', 'KT') is null from _stok23a),
-  'TEBU 100, bon 0, tambah 60, terjual 55: bagian utama, Stok Awal 100, Sisa 45, keluar 60, di PGL 40');
-select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'flat', e ->> 'selisih_bon_awal') = ('150', '5', 'true', '0')
-                       and e -> 'flat_total' = 'null'::jsonb and e -> 'keluar_ke_motoris' = 'null'::jsonb and e -> 'sisa_di_pgl' = 'null'::jsonb
+  'TEBU 100, bon 0, tambah 60, terjual 55: bagian utama, Sisa 5, Penjualan 95, selisih +40');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'flat', e ->> 'selisih_bon_awal', e ->> 'keluar_ke_motoris', e ->> 'sisa', e ->> 'penjualan')
+                         = ('150', '5', 'true', '0', '160', '160', '-10')
+                       and e -> 'flat_total' = 'null'::jsonb
                     from _stok23a, pg_temp.baris_stok(d, 'rokok', 'DSP') e),
-  'D SUPER tanpa flat total: tetap 30 × 5 motoris di-generate, penambahan tidak dihitung');
+  'D SUPER tanpa flat total: Stok Awal 30 × 5 (penambahan tidak dihitung); Sisa 160 tetap menghitung penambahan, Penjualan −10');
 
 -- Keluar melebihi flat total.
 select public.generate_bon_awal('2030-03-05',
@@ -2628,12 +2629,12 @@ reset role;
 create temp table _stok23b on commit drop as select public.data_cetak_stok('2030-03-05') as d;
 grant select on _stok23b to authenticated;
 set local role authenticated;
-select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'lebih_flat_total', e ->> 'sisa_di_pgl') = ('540', '540', '40', '0')
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'sisa', e ->> 'penjualan') = ('500', '540', '540', '-40')
                     from _stok23b, pg_temp.baris_stok(d, 'rokok', 'AR') e),
-  'ARMOR 500, bon 210, tambah 330: keluar 540, Stok Awal 540, lebih 40, di PGL 0');
-select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'lebih_flat_total', e ->> 'sisa_di_pgl') = ('120', '120', '20', '0')
+  'ARMOR 500, bon 210, tambah 330: keluar 540, Stok Awal tetap 500, Penjualan −40');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'sisa', e ->> 'penjualan') = ('100', '120', '120', '-20')
                     from _stok23b, pg_temp.baris_stok(d, 'rokok', 'KT') e),
-  'TEBU 100, bon 0, tambah 120: Stok Awal 120, lebih 20');
+  'TEBU 100, bon 0, tambah 120: Stok Awal tetap 100, Penjualan −20');
 
 -- Generate ulang tidak menimpa; bawaan hanya saat baris dibuat; kirim eksplisit menimpa.
 select public.ubah_flat_total('2030-03-05', pg_temp.pid('AR'), 450);
@@ -2686,9 +2687,9 @@ reset role;
 create temp table _stok23d on commit drop as select public.data_cetak_stok('2030-03-08') as d;
 grant select on _stok23d to authenticated;
 set local role authenticated;
-select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'sisa', e ->> 'keluar_ke_motoris', e ->> 'sisa_di_pgl') = ('90', '90', '0', '90')
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'sisa', e ->> 'keluar_ke_motoris', e ->> 'penjualan', e ->> 'selisih_penjualan') = ('90', '0', '0', '90', '90')
                     from _stok23d, pg_temp.baris_stok(d, 'rokok', 'SC') e),
-  'Flat total tanpa mutasi: muncul di bagian utama, Stok Awal = flat total');
+  'Flat total tanpa mutasi: muncul di bagian utama, Stok Awal 90, Sisa 0, Penjualan 90, selisih +90');
 select public.ubah_flat_total('2030-03-08', pg_temp.pid('SC'), 90);
 select pg_temp.cek((select count(*) = 1 from public.audit_log
                     where tabel = 'bon_stok_harian' and record_id = '2030-03-08:' || pg_temp.pid('SC')),
@@ -2770,6 +2771,89 @@ select pg_temp.cek((select flat_total_gudang = 250 from public.tambah_produk(
     p_urutan => 0, p_harga => 10000, p_berlaku_mulai => '2030-01-01', p_flat_total_gudang => 250)),
   'tambah_produk menyimpan flat_total_gudang');
 rollback;
+set uji.hari_ini = '2026-11-06';
+
+-- 24. Rumus Cetak Stok (0025, keputusan No. 33)
+-- Tanggal: Senin 11 & Selasa 12 Mar 2030 (tanpa periode KPI). Motoris & helper dari bagian 23.
+set uji.hari_ini = '2030-03-11';
+create or replace function pg_temp.bawa24(p_tanggal date, p_kode text, p_qty int) returns integer language sql as $$
+  select public.simpan_sisa_pembawaan(p_tanggal, jsonb_build_array(jsonb_build_object('produk_id', pg_temp.pid(p_kode), 'qty', p_qty)));
+$$;
+
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+
+-- Contoh admin. D SUPER: flat 270, keluar 210 + 90 = 300, terjual 280, pembawaan 10.
+select public.generate_bon_awal('2030-03-11', jsonb_build_array(pg_temp.item23('DSP', 30, '270')), pg_temp.mot_semua());
+select pg_temp.tambah23('2030-03-11', 1, 'DSP', 90);
+select pg_temp.jual23('2030-03-11', n, 'DSP', case when n = 1 then 100 else 30 end) from generate_series(1, 7) n;
+select pg_temp.bawa24('2030-03-11', 'DSP', 10);
+-- D COKLAT: flat 700, keluar 100 × 7 = 700, terjual 670, pembawaan 10.
+select public.generate_bon_awal('2030-03-11', jsonb_build_array(pg_temp.item23('DCK', 100, '700')), pg_temp.mot_semua());
+select pg_temp.jual23('2030-03-11', n, 'DCK', case when n = 1 then 70 else 100 end) from generate_series(1, 7) n;
+select pg_temp.bawa24('2030-03-11', 'DCK', 10);
+-- ARMOR: flat 500, keluar 210 + 390 = 600, terjual 590, pembawaan 10.
+select public.generate_bon_awal('2030-03-11', jsonb_build_array(pg_temp.item23('AR', 30, '500')), pg_temp.mot_semua());
+select pg_temp.tambah23('2030-03-11', 1, 'AR', 390);
+select pg_temp.jual23('2030-03-11', n, 'AR', case when n = 1 then 410 else 30 end) from generate_series(1, 7) n;
+select pg_temp.bawa24('2030-03-11', 'AR', 10);
+-- Flat tanpa flat total: SCORPION 20 × 3, tambah 5, terjual 5. Hanya penambahan: 76 APEL 7.
+select public.generate_bon_awal('2030-03-11', jsonb_build_array(pg_temp.item23('SC', 20)), pg_temp.mot_semua(3));
+select pg_temp.tambah23('2030-03-11', 1, 'SC', 5);
+select pg_temp.jual23('2030-03-11', 1, 'SC', 5);
+select pg_temp.tambah23('2030-03-11', 1, 'APL', 7);
+-- Non-flat: LA BOLD 15 × 2, terjual 12; 12 Mar sama dengan pembawaan 5.
+select public.generate_bon_awal('2030-03-11', jsonb_build_array(pg_temp.item23('LBD', 15)), pg_temp.mot_semua(2));
+select pg_temp.jual23('2030-03-11', 1, 'LBD', 12);
+select public.generate_bon_awal('2030-03-12', jsonb_build_array(pg_temp.item23('LBD', 15)), pg_temp.mot_semua(2));
+select pg_temp.jual23('2030-03-12', 1, 'LBD', 12);
+select pg_temp.bawa24('2030-03-12', 'LBD', 5);
+
+-- Temp table tidak bisa dibuat sebagai authenticated.
+reset role;
+create temp table _stok24a on commit drop as select public.data_cetak_stok('2030-03-11') as d;
+create temp table _stok24b on commit drop as select public.data_cetak_stok('2030-03-12') as d;
+grant select on _stok24a, _stok24b to authenticated;
+set local role authenticated;
+
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'terjual', e ->> 'sisa_pembawaan', e ->> 'sisa',
+                            e ->> 'penjualan', e ->> 'penjualan_rekap', e ->> 'selisih_penjualan')
+                         = ('270', '300', '280', '10', '20', '240', '280', '-40')
+                       and e -> 'peringatan' = 'null'::jsonb
+                    from _stok24a, pg_temp.baris_stok(d, 'rokok', 'DSP') e),
+  'D SUPER flat 270, keluar 300, terjual 280, pembawaan 10: Sisa 20, Penjualan 240, rekap 280, selisih −40');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'terjual', e ->> 'sisa_pembawaan', e ->> 'sisa',
+                            e ->> 'penjualan', e ->> 'penjualan_rekap', e ->> 'selisih_penjualan')
+                         = ('700', '700', '670', '10', '30', '660', '670', '-10')
+                    from _stok24a, pg_temp.baris_stok(d, 'rokok', 'DCK') e),
+  'D COKLAT flat 700, keluar 700, terjual 670, pembawaan 10: Sisa 30, Penjualan 660');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'keluar_ke_motoris', e ->> 'terjual', e ->> 'sisa_pembawaan', e ->> 'sisa',
+                            e ->> 'penjualan', e ->> 'penjualan_rekap', e ->> 'selisih_penjualan')
+                         = ('500', '600', '590', '10', '10', '480', '590', '-110')
+                    from _stok24a, pg_temp.baris_stok(d, 'rokok', 'AR') e),
+  'ARMOR flat 500, keluar 600, terjual 590, pembawaan 10: Sisa 10, Penjualan 480');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'keluar_ke_motoris', e ->> 'sisa', e ->> 'penjualan', e ->> 'selisih_penjualan', e ->> 'peringatan')
+                         = ('60', '3', '65', '60', '0', '-5', 'Flat total belum diisi')
+                    from _stok24a, pg_temp.baris_stok(d, 'rokok', 'SC') e),
+  'Flat tanpa flat total: Stok Awal 20 × 3 motoris, peringatan');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'sisa', e ->> 'penjualan', e ->> 'peringatan') = ('7', '7', '0', 'Flat total belum diisi')
+                    from _stok24a, pg_temp.baris_stok(d, 'tanpa_bon_awal', 'APL') e),
+  'Flat tanpa flat total & tanpa bon awal: bagian bawah, Stok Awal = keluar, peringatan');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'flat', e ->> 'sisa', e ->> 'penjualan', e ->> 'selisih_penjualan') = ('30', 'false', '18', '12', '0')
+                       and e -> 'peringatan' = 'null'::jsonb
+                    from _stok24a, pg_temp.baris_stok(d, 'rokok', 'LBD') e),
+  'Non-flat, pembawaan 0: Stok Awal = keluar 30, Penjualan = terjual 12, tanpa peringatan');
+select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'sisa', e ->> 'sisa_pembawaan', e ->> 'penjualan', e ->> 'penjualan_rekap', e ->> 'selisih_penjualan')
+                         = ('30', '18', '5', '7', '12', '-5')
+                    from _stok24b, pg_temp.baris_stok(d, 'rokok', 'LBD') e),
+  'Non-flat, pembawaan 5: Penjualan = 30 − 18 − 5 = 7, selisih −5');
+select pg_temp.cek((select bool_and((e ->> 'stok_awal')::int = (e ->> 'penjualan')::int + (e ->> 'sisa')::int + (e ->> 'sisa_pembawaan')::int)
+                       and bool_and((e ->> 'sisa')::int = (select coalesce(sum(v.sisa), 0) from public.v_stok_harian v
+                                                           where v.tanggal = '2030-03-11' and v.produk_id = (e ->> 'produk_id')::uuid))
+                    from _stok24a, jsonb_array_elements((d -> 'rokok') || (d -> 'gonusa') || (d -> 'tanpa_bon_awal')) e),
+  'Semua baris: Stok Awal = Penjualan + Sisa + Sisa Pembawaan; Sisa = Σ sisa v_stok_harian');
+commit;
 set uji.hari_ini = '2026-11-06';
 
 \echo SEMUA UJI LULUS

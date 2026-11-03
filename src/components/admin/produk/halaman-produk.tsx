@@ -18,6 +18,7 @@ export async function HalamanProduk({ kategori, judul, deskripsi }: { kategori: 
 
   const peran = PERAN_KATEGORI[kategori];
   const peranKosong = !error && !(data ?? []).some((p) => p.is_active && p.peran_kpi === peran);
+  const flatTanpaTotal = kategori === "rokok" ? (data ?? []).filter((p) => p.is_active && p.is_flat && p.flat_total_gudang == null) : [];
 
   return (
     <div className="space-y-4">
@@ -31,6 +32,16 @@ export async function HalamanProduk({ kategori, judul, deskripsi }: { kategori: 
           <AlertTitle>Belum ada produk aktif untuk {LABEL_PERAN[peran]}</AlertTitle>
           <AlertDescription>
             KPI {LABEL_PERAN[peran]} akan bernilai 0. Centang &quot;Dihitung sebagai {LABEL_PERAN[peran]}&quot; pada produk yang sesuai.
+          </AlertDescription>
+        </Alert>
+      )}
+      {flatTanpaTotal.length > 0 && (
+        <Alert className="border-warning">
+          <TriangleAlert className="text-warning" />
+          <AlertTitle>{flatTanpaTotal.length} produk flat belum punya flat total bawaan</AlertTitle>
+          <AlertDescription>
+            {flatTanpaTotal.map((p) => p.nama).join(", ")}. Isi lewat Ubah produk atau per hari di menu Bon Stok; bila kosong, Cetak Stok memakai flat per motoris × jumlah
+            motoris sementara dan menampilkan peringatan.
           </AlertDescription>
         </Alert>
       )}
