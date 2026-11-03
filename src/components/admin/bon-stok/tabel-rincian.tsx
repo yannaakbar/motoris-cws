@@ -22,6 +22,11 @@ function Bagian({ judul, baris }: { judul: string; baris: BarisRincian[] }) {
           <TableCell>
             <div className="font-medium">{b.nama}</div>
             {b.peringatan && <Badge className="mt-1 bg-warning text-warning-foreground">{b.peringatan}</Badge>}
+            {b.sisa_melebihi_flat && (
+              <Badge variant="destructive" className="mt-1 whitespace-normal">
+                Sisa pembawaan melebihi flat gudang — periksa input
+              </Badge>
+            )}
           </TableCell>
           <TableCell className="text-right text-muted-foreground tabular-nums">{b.flat_gudang == null ? "-" : formatBulat(b.flat_gudang)}</TableCell>
           <SelAngka nilai={b.bon_awal} />
@@ -63,7 +68,7 @@ export function TabelRincian({ data }: { data: DataRincian }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
+        Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif, maksimal Total bon. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
         produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
       </p>
       <div className="overflow-x-auto rounded-md border">
