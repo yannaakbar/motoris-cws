@@ -24,7 +24,6 @@ import {
   type BarisProdukBon,
   type BarisStok,
 } from "@/lib/validasi/bon-stok";
-import type { DataCetakStok } from "@/lib/validasi/laporan";
 
 export const metadata: Metadata = { title: "Bon Stok" };
 
@@ -83,9 +82,6 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
       .returns<BarisBonAwal[]>(),
   ]);
 
-  // Keluar ke motoris & sisa di PGL dihitung di server (sama dengan Cetak Stok).
-  const cetak = tab === "flat" ? await supabase.rpc("data_cetak_stok", { p_tanggal: tanggal }) : null;
-
   const judul = (
     <div>
       <h1 className="text-xl font-semibold tracking-tight md:text-2xl">Bon Stok</h1>
@@ -95,7 +91,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
     </div>
   );
 
-  if (produk.error || motoris.error || stok.error || penambahan.error || bonHarian.error || bonAwal.error || cetak?.error) {
+  if (produk.error || motoris.error || stok.error || penambahan.error || bonHarian.error || bonAwal.error) {
     return (
       <div className="space-y-4">
         {judul}
@@ -193,7 +189,7 @@ export default async function HalamanBonStok({ searchParams }: { searchParams: P
         />
       )}
       {tab === "flat" && (
-        <TabelFlatTotal key={tanggal} tanggal={tanggal} libur={libur} produk={semuaProduk} stok={stok.data} bonHarian={bonHarian.data} cetak={cetak?.data as DataCetakStok | null} />
+        <TabelFlatTotal key={tanggal} tanggal={tanggal} libur={libur} produk={semuaProduk} stok={stok.data} bonHarian={bonHarian.data} />
       )}
       {tab === "sisa" && (
         <TabelSisaPembawaan

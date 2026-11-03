@@ -91,9 +91,10 @@ export type BarisStok = {
   sisa: number;
   sisa_pembawaan: number;
   flat_total: number | null;
-  keluar_ke_motoris: number | null;
-  sisa_di_pgl: number | null;
-  lebih_flat_total: number | null;
+  keluar_ke_motoris: number;
+  penjualan_rekap: number;
+  selisih_penjualan: number;
+  peringatan: string | null;
   selisih_bon_awal: number | null;
   bawaan_pecah: Pecah;
   sisa_pecah: Pecah;

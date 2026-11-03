@@ -33,6 +33,9 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
               <TableHead className="text-right">Penjualan</TableHead>
               <TableHead className="text-right">Sisa</TableHead>
               <TableHead className="text-right">Sisa pembawaan</TableHead>
+              <TableHead className="border-l text-right">Keluar ke motoris</TableHead>
+              <TableHead className="text-right">Penjualan rekap</TableHead>
+              <TableHead className="text-right">Selisih</TableHead>
               {bantu && (
                 <>
                   <TableHead className="border-l">Bawaan (bal/slop/bks)</TableHead>
@@ -49,22 +52,30 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
                   <div className="font-medium">{b.label}</div>
                   <div className="text-xs text-muted-foreground">
                     {b.flat_total != null
-                      ? `Flat total ${formatBulat(b.flat_total)} · keluar ke motoris ${formatBulat(b.keluar_ke_motoris ?? 0)} · sisa di PGL ${formatBulat(b.sisa_di_pgl ?? 0)}`
+                      ? `Flat total ${formatBulat(b.flat_total)}`
                       : b.flat
                         ? `Flat ${b.qty_per_motoris} × ${b.jumlah_motoris} motoris`
                         : `Bon ${formatBulat(b.bon_awal)} + tambah ${formatBulat(b.penambahan)}`}
                     {b.nplus > 0 && ` · N+ ${b.nplus}`} · {b.satuan}
                   </div>
-                  {(b.lebih_flat_total ?? 0) > 0 && (
-                    <Badge className="mt-1 whitespace-normal bg-warning text-warning-foreground">
-                      Lebih dari flat total: {formatBulat(b.lebih_flat_total ?? 0)} {b.satuan} (ambilan tambahan dari gudang)
-                    </Badge>
+                  {b.peringatan && <Badge className="mt-1 whitespace-normal bg-warning text-warning-foreground">{b.peringatan}</Badge>}
+                  {b.penjualan < 0 && <Badge variant="destructive" className="mt-1 whitespace-normal">Penjualan minus</Badge>}
+                  {b.selisih_penjualan > 0 && (
+                    <p className="mt-1 max-w-72 text-xs text-muted-foreground">
+                      Stok flat belum keluar/dikembalikan sebanyak {formatBulat(b.selisih_penjualan)} — isi Sisa Pembawaan bila barang kembali ke gudang
+                    </p>
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">{formatBulat(b.stok_awal)}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatBulat(b.penjualan)}</TableCell>
+                <TableCell className={cn("text-right tabular-nums", b.penjualan < 0 && "font-semibold text-destructive")}>{formatBulat(b.penjualan)}</TableCell>
                 <TableCell className={cn("text-right tabular-nums", b.sisa < 0 && "font-semibold text-destructive")}>{formatBulat(b.sisa)}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatBulat(b.sisa_pembawaan)}</TableCell>
+                <TableCell className="border-l text-right text-sm tabular-nums">{formatBulat(b.keluar_ke_motoris)}</TableCell>
+                <TableCell className="text-right text-sm tabular-nums">{formatBulat(b.penjualan_rekap)}</TableCell>
+                <TableCell className="text-right text-sm tabular-nums">
+                  {b.selisih_penjualan > 0 && "+"}
+                  {formatBulat(b.selisih_penjualan)}
+                </TableCell>
                 {bantu && (
                   <>
                     <TableCell className="border-l text-sm">
@@ -104,8 +115,8 @@ export function TabStok({ data }: { data: DataCetakStok }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted-foreground">
-          Flat total terisi: Stok Awal = flat total, atau bon awal + penambahan bila lebih besar. Flat lain: Stok Awal = flat per motoris × jumlah motoris yang
-          di-generate (penambahan tidak dihitung). Non-flat: bon awal + penambahan. Penjualan = terjual + N+. Keterangan flat total dan kolom kanan hanya tampilan
+          Stok Awal: produk flat = flat total; bila flat total kosong = flat per motoris × jumlah motoris yang di-generate (sementara). Non-flat atau tanpa bon awal:
+          bon awal + penambahan. Sisa = sisa stok motoris. Penjualan = Stok Awal − Sisa − Sisa Pembawaan. Keterangan dan kolom di kanan Sisa pembawaan hanya tampilan
           bantu, tidak dicetak.
         </p>
         {!kosong && (
