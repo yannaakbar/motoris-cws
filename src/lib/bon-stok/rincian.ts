@@ -10,34 +10,45 @@ export type BarisRincian = {
   produk_id: string;
   nama: string;
   satuan: string;
-  flat_gudang: number;
-  /** Produk non-flat: kolom Flat gudang berisi Σ bon awal. */
-  label_bon_awal: boolean;
+  /** Flat total hari itu; null bila produk tidak punya flat gudang. Hanya pembanding. */
+  flat_gudang: number | null;
   peringatan: string | null;
+  bon_awal: number;
   penambahan: number;
   sisa_pembawaan: number;
-  /** Flat gudang + Penambahan − Sisa Pembawaan; bisa negatif. */
-  total: number;
-  /** Produk rokok bersatuan bks: total dikonversi ke bal/slop/bks. */
+  /** Bon awal + Penambahan + Sisa Pembawaan. */
+  total_bon: number;
+  /** greatest(Total bon − Flat gudang, 0); null bila produk tidak punya flat gudang. */
+  minta_gudang: number | null;
+  /** Produk rokok bersatuan bks: total bon dikonversi ke bal/slop/bks. */
   bks: boolean;
-  /** null untuk produk non-bks (Gonusa) atau total negatif. */
+  /** null untuk produk non-bks (Gonusa). */
+  pecah: Pecah | null;
+};
+
+export type JumlahRincian = {
+  flat_gudang: number;
+  bon_awal: number;
+  penambahan: number;
+  sisa_pembawaan: number;
+  total_bon: number;
+  minta_gudang: number;
   pecah: Pecah | null;
 };
 
 export type DataRincian = {
   rokok: BarisRincian[];
   gonusa: BarisRincian[];
-  /** pecah null bila ada baris rokok bertotal negatif. */
-  jumlah_rokok: { sisa_pembawaan: number; total: number; pecah: Pecah | null } | null;
+  jumlah_rokok: JumlahRincian | null;
 };
 
 /**
- * Data tab Rincian Bon Stok, dari data_cetak_stok + _pecah_bks. Pemanggil wajib sudah memanggil wajibPeran("admin").
- * Total = Flat gudang + Penambahan − Sisa Pembawaan.
+ * Data tab Rincian Bon Stok (keputusan No. 34), dari data_cetak_stok + _pecah_bks. Pemanggil wajib sudah memanggil wajibPeran("admin").
+ * Total bon = Bon awal + Penambahan + Sisa Pembawaan; Minta ke gudang = Total bon − Flat gudang bila positif.
  * Jumlah rokok: bal = Σ bal per produk (isi per bal bisa berbeda); sisa bks gabungan dipecah ke slop/bks.
  * `produk` sudah terurut (urutkanProduk). Mengembalikan null bila gagal.
  */
-export async function muatRincianBon(supabase: Klien, tanggal: string, produk: Pick<BarisProdukBon, "id" | "kategori" | "is_flat">[]): Promise<DataRincian | null> {
+export async function muatRincianBon(supabase: Klien, tanggal: string, produk: Pick<BarisProdukBon, "id" | "kategori">[]): Promise<DataRincian | null> {
   const { data, error } = await supabase.rpc("data_cetak_stok", { p_tanggal: tanggal });
   if (error) return null;
   const d = data as DataCetakStok;
@@ -57,21 +68,19 @@ export async function muatRincianBon(supabase: Klien, tanggal: string, produk: P
   try {
     const baris = await Promise.all(
       daftar.map(async ({ p, b }) => {
-        const labelBonAwal = !p.is_flat && b.flat_total == null;
-        // Flat dengan bon awal tanpa flat total: stok_awal = qty per motoris × jumlah motoris.
-        const flatGudang = b.flat_total ?? (b.flat ? b.stok_awal : b.bon_awal);
-        const total = flatGudang + b.penambahan - b.sisa_pembawaan;
+        const total = b.bon_awal + b.penambahan + b.sisa_pembawaan;
         const bks = p.kategori === "rokok" && b.satuan === "bks";
         const rincian: BarisRincian = {
           produk_id: p.id,
           nama: b.nama,
           satuan: b.satuan,
-          flat_gudang: flatGudang,
-          label_bon_awal: labelBonAwal,
+          flat_gudang: b.flat_total,
           peringatan: b.peringatan,
+          bon_awal: b.bon_awal,
           penambahan: b.penambahan,
           sisa_pembawaan: b.sisa_pembawaan,
-          total,
+          total_bon: total,
+          minta_gudang: b.flat_total == null ? null : Math.max(total - b.flat_total, 0),
           bks,
           pecah: bks ? await pecahBks(total, b.isi_per_bal) : null,
         };
@@ -80,15 +89,22 @@ export async function muatRincianBon(supabase: Klien, tanggal: string, produk: P
     );
 
     const barisBks = baris.filter((x) => x.rincian.bks);
-    let jumlah_rokok: DataRincian["jumlah_rokok"] = null;
+    let jumlah_rokok: JumlahRincian | null = null;
     if (barisBks.length) {
-      const sisaPembawaan = barisBks.reduce((n, x) => n + x.rincian.sisa_pembawaan, 0);
-      const total = barisBks.reduce((n, x) => n + x.rincian.total, 0);
-      const bal = barisBks.reduce((n, x) => n + (x.rincian.pecah?.bal ?? 0), 0);
+      const jumlah = (ambil: (b: BarisRincian) => number | null) => barisBks.reduce((n, x) => n + (ambil(x.rincian) ?? 0), 0);
+      const total = jumlah((b) => b.total_bon);
+      const bal = jumlah((b) => b.pecah?.bal ?? null);
       const dalamBal = barisBks.reduce((n, x) => n + (x.rincian.pecah?.bal ?? 0) * (x.isi ?? 0), 0);
-      const adaNegatif = barisBks.some((x) => x.rincian.total < 0);
-      const sisa = adaNegatif ? null : await pecahBks(total - dalamBal, null);
-      jumlah_rokok = { sisa_pembawaan: sisaPembawaan, total, pecah: sisa && { ...sisa, bal } };
+      const sisa = await pecahBks(total - dalamBal, null);
+      jumlah_rokok = {
+        flat_gudang: jumlah((b) => b.flat_gudang),
+        bon_awal: jumlah((b) => b.bon_awal),
+        penambahan: jumlah((b) => b.penambahan),
+        sisa_pembawaan: jumlah((b) => b.sisa_pembawaan),
+        total_bon: total,
+        minta_gudang: jumlah((b) => b.minta_gudang),
+        pecah: sisa && { ...sisa, bal },
+      };
     }
 
     return {

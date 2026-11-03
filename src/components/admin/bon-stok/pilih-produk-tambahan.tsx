@@ -9,7 +9,7 @@ import { LABEL_KATEGORI, type BarisProdukBon, type KategoriProduk } from "@/lib/
 
 type Props = { produk: BarisProdukBon[]; onPilih: (id: string) => void; disabled?: boolean };
 
-/** Pilih produk aktif yang belum ada di tabel karyawan (penambahan di luar bon awal, keputusan No. 20). */
+/** Pilih produk aktif yang belum ada di tabel penambahan (di luar jatah, keputusan No. 20 & 34). */
 export function PilihProdukTambahan({ produk, onPilih, disabled }: Props) {
   const [buka, setBuka] = useState(false);
   const kategori: KategoriProduk[] = ["rokok", "gonusa"];
@@ -18,7 +18,7 @@ export function PilihProdukTambahan({ produk, onPilih, disabled }: Props) {
     <Popover open={buka} onOpenChange={setBuka}>
       <PopoverTrigger asChild>
         <Button variant="outline" className="h-9" disabled={disabled || !produk.length}>
-          <Plus /> Tambah produk lain
+          <Plus /> Tambah produk
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-0">

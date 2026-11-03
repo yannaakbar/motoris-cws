@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronDown, ChevronRight, Loader2, Save, Search, Trash2, Undo2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, Save, Search, Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { hapusPenambahan, simpanBonKaryawan } from "@/app/admin/bon-stok/actions";
 import {
@@ -32,7 +32,6 @@ import {
   type BarisProdukBon,
   type BarisStok,
 } from "@/lib/validasi/bon-stok";
-import { PilihProdukTambahan } from "./pilih-produk-tambahan";
 
 type Props = {
   tanggal: string;
@@ -46,7 +45,6 @@ type Props = {
 };
 
 const formatJam = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
-const STOK_KOSONG = { bon_awal: 0, penambahan: 0, terjual: 0, nplus: 0, koreksi: 0, sisa: 0 };
 
 export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, produk, stok, bonAwal, penambahan }: Props) {
   const router = useRouter();
@@ -55,8 +53,6 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
   const [sedangProses, mulai] = useTransition();
   const [riwayatBuka, setRiwayatBuka] = useState<Set<string>>(new Set());
   const [hapus, setHapus] = useState<{ baris: BarisPenambahan; nama: string } | null>(null);
-  // Produk yang ditambahkan lewat "Tambah produk lain" (belum tersimpan).
-  const [produkTambahan, setProdukTambahan] = useState<string[]>([]);
 
   const punyaBon = useMemo(() => new Set(bonAwal.map((b) => b.karyawan_id)), [bonAwal]);
   const karyawan = motoris.find((m) => m.id === karyawanDipilih) ?? null;
@@ -67,57 +63,44 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
     [karyawan, bonAwal],
   );
 
-  // Baris = produk yang punya stok karyawan ini + produk tambahan (urutan produk: rokok lalu Gonusa).
+  // Baris = produk yang punya stok karyawan ini (urutan produk: rokok lalu Gonusa). Penambahan diisi di tab Penambahan.
   const stokKaryawan = useMemo(() => {
     if (!karyawan) return [];
     const peta = new Map(stok.filter((s) => s.karyawan_id === karyawan.id).map((s) => [s.produk_id, s]));
-    const tambahan = new Set(produkTambahan);
-    return produk
-      .filter((p) => peta.has(p.id) || tambahan.has(p.id))
-      .map((p) => ({
-        produk: p,
-        stok: peta.get(p.id) ?? { ...STOK_KOSONG, karyawan_id: karyawan.id, produk_id: p.id },
-        baru: !peta.has(p.id),
-      }));
-  }, [karyawan, stok, produk, produkTambahan]);
-
-  const pilihanTambahan = useMemo(() => {
-    const ada = new Set(stokKaryawan.map((b) => b.produk.id));
-    return produk.filter((p) => p.is_active && !ada.has(p.id));
-  }, [produk, stokKaryawan]);
+    return produk.flatMap((p) => {
+      const s = peta.get(p.id);
+      return s ? [{ produk: p, stok: s }] : [];
+    });
+  }, [karyawan, stok, produk]);
 
   const [isianBon, setIsianBon] = useState<Record<string, string>>(() =>
     Object.fromEntries(stokKaryawan.map((b) => [b.produk.id, String(b.stok.bon_awal)])),
   );
-  const [tambah, setTambah] = useState<Record<string, string>>({});
 
-  const baris = stokKaryawan.map(({ produk: p, stok: s, baru }) => {
+  const baris = stokKaryawan.map(({ produk: p, stok: s }) => {
     const luarBon = !adaBonAwal.has(p.id);
     // Di luar bon awal: bon awal tetap 0, stok hanya lewat penambahan (keputusan No. 20).
     const teksBon = luarBon ? "0" : (isianBon[p.id] ?? String(s.bon_awal));
     const bonBaru = teksKeQty(teksBon);
-    const tambahBaru = teksKeQty(tambah[p.id] ?? "") ?? 0;
-    let galat = bonBaru === null ? "Bon awal wajib diisi" : periksaQty(bonBaru) ?? periksaQty(tambahBaru);
+    let galat = bonBaru === null ? "Bon awal wajib diisi" : periksaQty(bonBaru);
     const bon = bonBaru ?? s.bon_awal;
-    const total = bon + s.penambahan + tambahBaru;
-    const sisa = s.sisa - s.bon_awal + bon + tambahBaru;
-    if (!galat && sisa < 0) galat = luarBon ? `Sisa jadi ${sisa}. Stok kurang ${-sisa}.` : `Sisa jadi ${sisa}. Bon awal minimal ${bon - sisa}.`;
+    const total = bon + s.penambahan;
+    const sisa = s.sisa - s.bon_awal + bon;
+    if (!galat && sisa < 0) galat = `Sisa jadi ${sisa}. Bon awal minimal ${bon - sisa}.`;
     const bonBerubah = !luarBon && bonBaru !== null && bonBaru !== s.bon_awal;
     return {
       produk: p,
       stok: s,
-      baru,
       luarBon,
       teksBon,
       galat,
       total,
       sisa,
       bonBerubah,
-      tambahBaru,
       riwayat: penambahan.filter((r) => r.karyawan_id === s.karyawan_id && r.produk_id === p.id),
     };
   });
-  const diubah = baris.filter((b) => b.bonBerubah || b.tambahBaru > 0);
+  const diubah = baris.filter((b) => b.bonBerubah);
   const adaGalat = baris.some((b) => b.galat);
 
   const tampilMotoris = useMemo(() => {
@@ -134,12 +117,6 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
 
   function batalkan() {
     setIsianBon(Object.fromEntries(stokKaryawan.map((b) => [b.produk.id, String(b.stok.bon_awal)])));
-    setTambah({});
-    setProdukTambahan([]);
-  }
-
-  function tambahProduk(id: string) {
-    setProdukTambahan((s) => [...s, id]);
   }
 
   function simpan() {
@@ -152,11 +129,7 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
       const hasil = await simpanBonKaryawan({
         tanggal,
         karyawan_id: karyawan.id,
-        items: diubah.map((b) => ({
-          produk_id: b.produk.id,
-          ...(b.bonBerubah ? { bon_awal: teksKeQty(b.teksBon) ?? 0 } : {}),
-          ...(b.tambahBaru > 0 ? { penambahan: b.tambahBaru } : {}),
-        })),
+        items: diubah.map((b) => ({ produk_id: b.produk.id, bon_awal: teksKeQty(b.teksBon) ?? 0 })),
       });
       if (!hasil.ok) toast.error(hasil.pesan, { duration: 10000 });
       else toast.success(hasil.pesan);
@@ -228,11 +201,8 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
           </Card>
         ) : !stokKaryawan.length ? (
           <Card>
-            <CardContent className="space-y-3 py-8 text-center text-sm text-muted-foreground">
-              <p>
-                {karyawan.nama} belum punya bon pada tanggal ini. Buat bon awal lewat tab Bon awal, atau tambahkan produk di luar bon awal.
-              </p>
-              <PilihProdukTambahan produk={pilihanTambahan} onPilih={tambahProduk} disabled={libur} />
+            <CardContent className="py-8 text-center text-sm text-muted-foreground">
+              {karyawan.nama} belum punya bon pada tanggal ini. Buat bon awal lewat tab Bon awal, atau isi lewat tab Penambahan.
             </CardContent>
           </Card>
         ) : (
@@ -241,8 +211,7 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
               <h2 className="flex-1 text-base font-semibold">
                 {karyawan.nama} <span className="text-sm font-normal text-muted-foreground">{karyawan.id_karyawan}</span>
               </h2>
-              <PilihProdukTambahan produk={pilihanTambahan} onPilih={tambahProduk} disabled={libur || sedangProses} />
-              {(diubah.length > 0 || produkTambahan.length > 0) && (
+              {diubah.length > 0 && (
                 <Button variant="outline" className="h-9" onClick={batalkan} disabled={sedangProses}>
                   <Undo2 /> Batalkan
                 </Button>
@@ -259,7 +228,6 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
                     <TableHead>Produk</TableHead>
                     <TableHead className="w-28">Bon awal</TableHead>
                     <TableHead className="text-right">Penambahan</TableHead>
-                    <TableHead className="w-28">Tambah</TableHead>
                     <TableHead className="text-right">Total</TableHead>
                     <TableHead className="text-right">Terjual</TableHead>
                     <TableHead className="text-right">N+</TableHead>
@@ -271,7 +239,7 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
                     const buka = riwayatBuka.has(b.produk.id);
                     return (
                       <Fragment key={b.produk.id}>
-                        <TableRow data-state={b.bonBerubah || b.tambahBaru > 0 ? "selected" : undefined}>
+                        <TableRow data-state={b.bonBerubah ? "selected" : undefined}>
                           <TableCell>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium">{b.produk.nama}</span>
@@ -279,16 +247,6 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
                                 <Badge variant="outline" className="text-[10px]">
                                   di luar bon awal
                                 </Badge>
-                              )}
-                              {b.baru && (
-                                <button
-                                  type="button"
-                                  onClick={() => setProdukTambahan((s) => s.filter((id) => id !== b.produk.id))}
-                                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                                  aria-label={`Batalkan tambah ${b.produk.nama}`}
-                                >
-                                  <X className="size-3.5" />
-                                </button>
                               )}
                             </div>
                             <div className="text-xs text-muted-foreground">
@@ -303,7 +261,7 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
                               onChange={(e) => setIsianBon((s) => ({ ...s, [b.produk.id]: saringQty(e.target.value) }))}
                               aria-label={`Bon awal ${b.produk.nama}`}
                               aria-invalid={!!b.galat}
-                              title={b.luarBon ? "Tidak ada bon awal; isi lewat Tambah" : undefined}
+                              title={b.luarBon ? "Tidak ada bon awal; isi lewat tab Penambahan" : undefined}
                               className="h-9 w-24 text-right tabular-nums"
                               disabled={libur || b.luarBon}
                             />
@@ -325,17 +283,6 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
                               formatBulat(b.stok.penambahan)
                             )}
                           </TableCell>
-                          <TableCell>
-                            <Input
-                              inputMode="numeric"
-                              value={tambah[b.produk.id] ?? ""}
-                              onChange={(e) => setTambah((s) => ({ ...s, [b.produk.id]: saringQty(e.target.value) }))}
-                              placeholder="0"
-                              aria-label={`Tambah ${b.produk.nama}`}
-                              className="h-9 w-24 text-right tabular-nums"
-                              disabled={libur}
-                            />
-                          </TableCell>
                           <TableCell className="text-right font-medium tabular-nums">{formatBulat(b.total)}</TableCell>
                           <TableCell className="text-right tabular-nums">{formatBulat(b.stok.terjual)}</TableCell>
                           <TableCell className="text-right tabular-nums">{formatBulat(b.stok.nplus)}</TableCell>
@@ -350,7 +297,7 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
                                 {formatJam.format(new Date(r.dibuat_pada))} · oleh {r.oleh ?? "—"}
                               </TableCell>
                               <TableCell className="text-right text-xs tabular-nums">+{formatBulat(r.qty)}</TableCell>
-                              <TableCell colSpan={5}>
+                              <TableCell colSpan={4}>
                                 <Button
                                   variant="ghost"
                                   size="sm"
@@ -370,8 +317,8 @@ export function TabelBonKaryawan({ tanggal, libur, karyawanDipilih, motoris, pro
               </Table>
             </div>
             <p className="text-xs text-muted-foreground">
-              Total = bon awal + penambahan tercatat + tambah baru. Setiap penambahan disimpan sebagai catatan baru beserta admin yang menginput.
-              Produk di luar bon awal boleh ditambah lewat &quot;Tambah produk lain&quot; (bon awal 0). Perubahan ditolak bila membuat sisa kurang dari 0.
+              Total = bon awal + penambahan. Tab ini untuk koreksi bon awal, melihat posisi stok, dan riwayat; penambahan diisi di tab Penambahan.
+              Perubahan ditolak bila membuat sisa kurang dari 0.
             </p>
           </>
         )}

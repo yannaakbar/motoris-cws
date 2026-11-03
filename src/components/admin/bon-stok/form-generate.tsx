@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { Loader2, PackagePlus } from "lucide-react";
 import { toast } from "sonner";
 import { generateBonAwal } from "@/app/admin/bon-stok/actions";
@@ -34,6 +34,7 @@ import {
 
 type Props = {
   tanggal: string;
+  hariIni: string;
   libur: boolean;
   produk: BarisProdukBon[];
   motoris: BarisMotorisBon[];
@@ -54,13 +55,24 @@ function flatAwal(p: BarisProdukBon, harian: BarisBonHarian | undefined): string
   return nilai != null ? String(nilai) : "";
 }
 
-export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonHarian }: Props) {
+/** Produk flat yang sudah di-setting otomatis tercentang; jatah 0 tanpa flat gudang hanya akan membuat bon awal 0. */
+function terpilihAwal(p: BarisProdukBon, flat: string): boolean {
+  return p.is_flat && ((p.flat_per_motoris ?? 0) > 0 || flat !== "");
+}
+
+export function FormGenerateBon({ tanggal, hariIni, libur, produk, motoris, bonAwal, bonHarian }: Props) {
   const flatDari = useMemo(() => {
     const harian = new Map(bonHarian.map((b) => [b.produk_id, b]));
     return new Map(produk.map((p) => [p.id, flatAwal(p, harian.get(p.id))]));
   }, [produk, bonHarian]);
+  const adaBaris = useMemo(() => new Set(bonHarian.map((b) => b.produk_id)), [bonHarian]);
   const [isian, setIsian] = useState<Record<string, IsianProduk>>(() =>
-    Object.fromEntries(produk.map((p) => [p.id, { pilih: false, qty: qtyAwal(p), flat: flatDari.get(p.id) ?? "" }])),
+    Object.fromEntries(
+      produk.map((p) => {
+        const flat = flatDari.get(p.id) ?? "";
+        return [p.id, { pilih: terpilihAwal(p, flat), qty: qtyAwal(p), flat }];
+      }),
+    ),
   );
   const [penerima, setPenerima] = useState<Set<string>>(() => new Set(motoris.map((m) => m.id)));
   const [konfirmasi, setKonfirmasi] = useState(false);
@@ -81,11 +93,18 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
     const tanpaBonAwal = flat !== null && (qty ?? 0) === 0;
     let dilewati = 0;
     if (i.pilih && !tanpaBonAwal) for (const k of penerima) if (sudahAda.has(`${k}:${p.id}`)) dilewati++;
-    return { produk: p, isian: i, qty: qty ?? 0, flat, galat, galatFlat, dilewati, flatBerubah: i.flat !== (flatDari.get(p.id) ?? "") };
+    const flatBerubah = i.flat !== (flatDari.get(p.id) ?? "");
+    // Masih ada yang akan tersimpan: bon awal baru, baris flat total baru, atau flat total diubah.
+    const adaBaru = i.pilih && (flatBerubah || (tanpaBonAwal ? !adaBaris.has(p.id) : jumlahPenerima > dilewati));
+    const belumSetting = p.is_flat && !i.pilih && !terpilihAwal(p, i.flat);
+    return { produk: p, isian: i, qty: qty ?? 0, flat, galat, galatFlat, dilewati, flatBerubah, adaBaru, belumSetting };
   });
   const dipilih = baris.filter((b) => b.isian.pilih);
   const adaGalat = dipilih.some((b) => b.galat || b.galatFlat);
   const totalDilewati = dipilih.reduce((n, b) => n + b.dilewati, 0);
+  const sudahSemua = dipilih.length > 0 && !dipilih.some((b) => b.adaBaru);
+  const tidakMasuk = motoris.filter((m) => !penerima.has(m.id));
+  const tombolGenerate = useRef<HTMLButtonElement>(null);
 
   function ubah(id: string, ubahan: Partial<IsianProduk>) {
     setIsian((s) => ({ ...s, [id]: { ...(s[id] ?? { pilih: false, qty: "", flat: "" }), ...ubahan } }));
@@ -136,12 +155,12 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
 
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_20rem]">
-      <Card>
+      <Card className="min-w-0">
         <CardHeader>
           <CardTitle>Produk yang dibon</CardTitle>
           <CardDescription>
-            Jumlah per motoris. Produk flat terisi otomatis dari flat per motoris (boleh diubah). Total keluar = jumlah per orang × {jumlahPenerima} penerima. Flat
-            total = angka total keluar gudang hari itu; bila diisi, jumlah per motoris boleh 0 (motoris mendapat stok lewat penambahan).
+            Terisi otomatis dari tab Setting jatah; angka hari ini boleh diubah di sini. Jatah 0 dengan flat gudang terisi tidak membuat bon awal (motoris mendapat stok lewat
+            penambahan). Perkiraan sisa pembawaan = flat gudang − jatah × {jumlahPenerima} motoris, hanya perkiraan; angka akhirnya diisi di tab Sisa pembawaan.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -163,9 +182,10 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
                         />
                       </TableHead>
                       <TableHead>{LABEL_KATEGORI[kat]}</TableHead>
-                      <TableHead className="w-32">Per motoris</TableHead>
-                      <TableHead className="w-32">Flat total</TableHead>
-                      <TableHead className="w-40 text-right">Total keluar</TableHead>
+                      <TableHead className="w-28">Jatah per motoris</TableHead>
+                      <TableHead className="w-28">Flat gudang</TableHead>
+                      <TableHead className="w-28 text-right">Jatah × motoris</TableHead>
+                      <TableHead className="w-32 whitespace-normal text-right">Perkiraan sisa pembawaan</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -184,6 +204,7 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
                             <span className="font-medium">{b.produk.nama}</span>
                             <span className="text-xs text-muted-foreground">{b.produk.satuan}</span>
                             {b.produk.is_flat && <Badge variant="outline">Flat</Badge>}
+                            {b.belumSetting && <Badge className="bg-warning text-warning-foreground">Belum di-setting</Badge>}
                             {b.dilewati > 0 && (
                               <Badge variant="secondary" title="Penerima yang sudah punya bon awal produk ini dilewati, tidak ditimpa.">
                                 {b.dilewati} sudah ada
@@ -210,7 +231,7 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
                               value={b.isian.flat}
                               onChange={(e) => ubah(b.produk.id, { flat: saringQty(e.target.value), pilih: true })}
                               placeholder="—"
-                              aria-label={`Flat total ${b.produk.nama}`}
+                              aria-label={`Flat gudang ${b.produk.nama}`}
                               aria-invalid={!!b.galatFlat}
                               title={b.galatFlat ?? undefined}
                               className="h-9 w-24 text-right tabular-nums"
@@ -221,15 +242,17 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
                           )}
                         </TableCell>
                         <TableCell className="text-right font-medium tabular-nums">
-                          {!b.isian.pilih || b.galat || b.galatFlat ? (
+                          {!b.isian.pilih || b.galat || b.galatFlat ? "—" : formatBulat(b.qty * jumlahPenerima)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {!b.isian.pilih || b.galat || b.galatFlat || b.flat === null ? (
                             "—"
-                          ) : b.flat !== null ? (
-                            <>
-                              {formatBulat(b.flat)}
-                              <div className="text-xs font-normal text-muted-foreground">ke motoris {formatBulat(b.qty * jumlahPenerima)}</div>
-                            </>
+                          ) : b.flat - b.qty * jumlahPenerima < 0 ? (
+                            <Badge className="bg-warning text-warning-foreground tabular-nums" title="Jatah × motoris melebihi flat gudang">
+                              {formatBulat(b.flat - b.qty * jumlahPenerima)}
+                            </Badge>
                           ) : (
-                            formatBulat(b.qty * jumlahPenerima)
+                            formatBulat(b.flat - b.qty * jumlahPenerima)
                           )}
                         </TableCell>
                       </TableRow>
@@ -242,7 +265,7 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
         </CardContent>
       </Card>
 
-      <Card className="self-start">
+      <Card className="order-first self-start xl:order-last">
         <CardHeader>
           <CardTitle>Penerima</CardTitle>
           <CardDescription>
@@ -270,35 +293,34 @@ export function FormGenerateBon({ tanggal, libur, produk, motoris, bonAwal, bonH
             ))}
             {!motoris.length && <li className="text-sm text-muted-foreground">Belum ada motoris aktif.</li>}
           </ul>
-          <Button className="w-full" onClick={bukaKonfirmasi} disabled={libur || sedangProses || !dipilih.length || !jumlahPenerima}>
-            <PackagePlus /> Generate bon awal
+          <Button className="min-h-11 w-full" onClick={bukaKonfirmasi} disabled={libur || sedangProses || !dipilih.length || !jumlahPenerima || sudahSemua}>
+            <PackagePlus /> {tanggal === hariIni ? "Generate bon hari ini" : `Generate bon ${formatTanggal(tanggal)}`}
           </Button>
+          {sudahSemua && jumlahPenerima > 0 && <p className="text-xs text-muted-foreground">Semua produk tercentang sudah di-generate untuk motoris tercentang.</p>}
         </CardContent>
       </Card>
 
       <AlertDialog open={konfirmasi} onOpenChange={(b) => !b && !sedangProses && setKonfirmasi(false)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onOpenAutoFocus={(e) => {
+            // Fokus default di tombol Generate: cukup tekan Enter.
+            e.preventDefault();
+            tombolGenerate.current?.focus();
+          }}
+        >
           <AlertDialogHeader>
-            <AlertDialogTitle>Generate bon awal {formatTanggal(tanggal)}?</AlertDialogTitle>
+            <AlertDialogTitle>Generate bon {formatTanggal(tanggal)}?</AlertDialogTitle>
             <AlertDialogDescription>
-              {dipilih.length} produk untuk {jumlahPenerima} motoris.
-              {totalDilewati > 0 && ` ${totalDilewati} bon awal yang sudah ada akan dilewati (tidak ditimpa).`}
+              {jumlahPenerima} motoris, {dipilih.length} produk. Generate tidak bisa dibatalkan massal.
+              {totalDilewati > 0 && ` ${totalDilewati} bon awal yang sudah ada dilewati (tidak ditimpa).`}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <ul className="max-h-56 space-y-1 overflow-y-auto text-sm">
-            {dipilih.map((b) => (
-              <li key={b.produk.id} className="flex justify-between gap-2">
-                <span>{b.produk.nama}</span>
-                <span className="text-right tabular-nums text-muted-foreground">
-                  {b.flat !== null && <span className="font-medium text-foreground">Flat total {formatBulat(b.flat)} · </span>}
-                  {formatBulat(b.qty)} × {jumlahPenerima} = <span className="font-medium text-foreground">{formatBulat(b.qty * jumlahPenerima)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+          <p className="text-sm">
+            <span className="font-medium">Tidak masuk:</span> {tidakMasuk.length ? tidakMasuk.map((m) => m.nama).join(", ") : "tidak ada, semua motoris aktif masuk."}
+          </p>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={sedangProses}>Batal</AlertDialogCancel>
-            <Button onClick={generate} disabled={sedangProses}>
+            <Button ref={tombolGenerate} onClick={generate} disabled={sedangProses}>
               {sedangProses && <Loader2 className="animate-spin" />}
               Generate
             </Button>

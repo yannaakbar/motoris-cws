@@ -155,6 +155,25 @@ export const skemaUbahFlatTotal = z.object({
 });
 export type InputUbahFlatTotal = z.infer<typeof skemaUbahFlatTotal>;
 
+export const skemaSetPenambahan = z.object({
+  tanggal: skemaTanggal,
+  karyawan_id: skemaId("Karyawan tidak valid"),
+  produk_id: skemaId("Produk tidak valid"),
+  qty: skemaQty,
+});
+export type InputSetPenambahan = z.infer<typeof skemaSetPenambahan>;
+
+// Satu sel tab Setting jatah (keputusan No. 34). null = dikosongkan.
+export const skemaSettingJatah = z.discriminatedUnion("kolom", [
+  z.object({ produk_id: skemaId("Produk tidak valid"), kolom: z.literal("is_flat"), nilai: z.boolean() }),
+  z.object({
+    produk_id: skemaId("Produk tidak valid"),
+    kolom: z.enum(["flat_total_gudang", "flat_per_motoris"]),
+    nilai: skemaQty.nullable(),
+  }),
+]);
+export type InputSettingJatah = z.infer<typeof skemaSettingJatah>;
+
 /** Urutkan produk: rokok dulu, lalu Gonusa; dalam kategori sesuai `urutan`. */
 export function urutkanProduk<T extends Pick<BarisProdukBon, "kategori" | "urutan" | "nama">>(daftar: T[]): T[] {
   const bobot: Record<KategoriProduk, number> = { rokok: 0, gonusa: 1 };

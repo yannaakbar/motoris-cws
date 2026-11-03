@@ -4,8 +4,8 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import type { BarisRincian, DataRincian } from "@/lib/bon-stok/rincian";
 import { formatBulat } from "@/lib/format";
 
-function SelPecah({ nilai }: { nilai: number | null | undefined }) {
-  return <TableCell className="text-right tabular-nums">{nilai == null ? "-" : formatBulat(nilai)}</TableCell>;
+function SelAngka({ nilai, tebal }: { nilai: number | null | undefined; tebal?: boolean }) {
+  return <TableCell className={tebal ? "text-right font-semibold tabular-nums" : "text-right tabular-nums"}>{nilai == null ? "-" : formatBulat(nilai)}</TableCell>;
 }
 
 function Bagian({ judul, baris }: { judul: string; baris: BarisRincian[] }) {
@@ -13,7 +13,7 @@ function Bagian({ judul, baris }: { judul: string; baris: BarisRincian[] }) {
   return (
     <>
       <TableRow className="bg-muted/50 hover:bg-muted/50">
-        <TableCell colSpan={8} className="font-semibold">
+        <TableCell colSpan={10} className="font-semibold">
           {judul}
         </TableCell>
       </TableRow>
@@ -22,25 +22,27 @@ function Bagian({ judul, baris }: { judul: string; baris: BarisRincian[] }) {
           <TableCell>
             <div className="font-medium">{b.nama}</div>
             {b.peringatan && <Badge className="mt-1 bg-warning text-warning-foreground">{b.peringatan}</Badge>}
-            {b.total < 0 && (
-              <Badge variant="destructive" className="mt-1 whitespace-normal">
-                Sisa pembawaan melebihi total
-              </Badge>
-            )}
           </TableCell>
-          <TableCell className="text-right tabular-nums">
-            {formatBulat(b.flat_gudang)}
-            {b.label_bon_awal && <div className="text-xs text-muted-foreground">bon awal</div>}
-          </TableCell>
-          <TableCell className="text-right tabular-nums">{formatBulat(b.penambahan)}</TableCell>
-          <TableCell className="text-right tabular-nums">{formatBulat(b.sisa_pembawaan)}</TableCell>
+          <TableCell className="text-right text-muted-foreground tabular-nums">{b.flat_gudang == null ? "-" : formatBulat(b.flat_gudang)}</TableCell>
+          <SelAngka nilai={b.bon_awal} />
+          <SelAngka nilai={b.penambahan} />
+          <SelAngka nilai={b.sisa_pembawaan} />
           <TableCell className="text-right font-medium tabular-nums">
-            {formatBulat(b.total)}
+            {formatBulat(b.total_bon)}
             {!b.bks && <span className="font-normal text-muted-foreground"> {b.satuan}</span>}
           </TableCell>
-          <SelPecah nilai={b.pecah?.bal} />
-          <SelPecah nilai={b.pecah?.slop} />
-          <SelPecah nilai={b.pecah?.bks} />
+          <TableCell className="text-right tabular-nums">
+            {b.minta_gudang == null ? (
+              "-"
+            ) : b.minta_gudang > 0 ? (
+              <Badge className="bg-accent text-accent-foreground tabular-nums">{formatBulat(b.minta_gudang)}</Badge>
+            ) : (
+              "0"
+            )}
+          </TableCell>
+          <SelAngka nilai={b.pecah?.bal} />
+          <SelAngka nilai={b.pecah?.slop} />
+          <SelAngka nilai={b.pecah?.bks} />
         </TableRow>
       ))}
     </>
@@ -57,21 +59,24 @@ export function TabelRincian({ data }: { data: DataRincian }) {
     );
   }
 
+  const j = data.jumlah_rokok;
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Total = Flat gudang + Penambahan semua motoris − Sisa Pembawaan. Produk non-flat: kolom Flat gudang berisi Σ bon awal. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap produk, karena isi per
-        bal bisa berbeda; sisanya dipecah ke slop dan bks.
+        Total bon = Bon awal + Penambahan + Sisa Pembawaan. Minta ke gudang = Total bon − Flat gudang bila positif. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
+        produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
       </p>
       <div className="overflow-x-auto rounded-md border">
-        <Table className="min-w-[720px]">
+        <Table className="min-w-[860px]">
           <TableHeader>
             <TableRow>
               <TableHead>Produk</TableHead>
               <TableHead className="text-right">Flat gudang</TableHead>
+              <TableHead className="text-right">Bon awal</TableHead>
               <TableHead className="text-right">Penambahan</TableHead>
               <TableHead className="text-right">Sisa Pembawaan</TableHead>
-              <TableHead className="text-right">Total</TableHead>
+              <TableHead className="text-right">Total bon</TableHead>
+              <TableHead className="text-right">Minta ke gudang</TableHead>
               <TableHead className="text-right">Bal</TableHead>
               <TableHead className="text-right">Slop</TableHead>
               <TableHead className="text-right">Bks</TableHead>
@@ -81,17 +86,19 @@ export function TabelRincian({ data }: { data: DataRincian }) {
             <Bagian judul="Rokok" baris={data.rokok} />
             <Bagian judul="Gonusa" baris={data.gonusa} />
           </TableBody>
-          {data.jumlah_rokok && (
+          {j && (
             <TableFooter>
               <TableRow>
-                <TableCell colSpan={3} className="font-semibold">
-                  Jumlah rokok (bks)
-                </TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">{formatBulat(data.jumlah_rokok.sisa_pembawaan)}</TableCell>
-                <TableCell className="text-right font-semibold tabular-nums">{formatBulat(data.jumlah_rokok.total)}</TableCell>
-                <SelPecah nilai={data.jumlah_rokok.pecah?.bal} />
-                <SelPecah nilai={data.jumlah_rokok.pecah?.slop} />
-                <SelPecah nilai={data.jumlah_rokok.pecah?.bks} />
+                <TableCell className="font-semibold">Jumlah rokok (bks)</TableCell>
+                <SelAngka nilai={j.flat_gudang} tebal />
+                <SelAngka nilai={j.bon_awal} tebal />
+                <SelAngka nilai={j.penambahan} tebal />
+                <SelAngka nilai={j.sisa_pembawaan} tebal />
+                <SelAngka nilai={j.total_bon} tebal />
+                <SelAngka nilai={j.minta_gudang} tebal />
+                <SelAngka nilai={j.pecah?.bal} tebal />
+                <SelAngka nilai={j.pecah?.slop} tebal />
+                <SelAngka nilai={j.pecah?.bks} tebal />
               </TableRow>
             </TableFooter>
           )}
