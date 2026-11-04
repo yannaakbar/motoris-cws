@@ -72,8 +72,8 @@ export function TabelRincian({ data, tanggal }: { data: DataRincian; tanggal: st
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 flex-1 basis-80 text-sm text-muted-foreground">
-          Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif, maksimal Total bon. Flat gudang hanya pembanding. 1 slop = 10 bks. Jumlah bal = jumlah bal tiap
-          produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
+          Total bon = Bon awal + Penambahan. Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif, maksimal Total bon. Produk non-flat: seluruh Total bon diminta ke gudang. Flat gudang hanya pembanding. 1 slop = 10 bks.
+          Jumlah bal = jumlah bal tiap produk, karena isi per bal bisa berbeda; sisanya dipecah ke slop dan bks.
         </p>
         {data.rokok.some((b) => b.total_bon > 0) && (
           <Button asChild size="sm">

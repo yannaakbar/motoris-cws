@@ -20,7 +20,7 @@ export type BarisRincian = {
   sisa_pembawaan: number;
   /** Bon awal + Penambahan = real bon motoris (Sisa Pembawaan tidak ditambahkan). */
   total_bon: number;
-  /** least(greatest(Total bon − (Flat gudang − Sisa Pembawaan), 0), Total bon); null bila produk tidak punya flat gudang. */
+  /** least(greatest(Total bon − (Flat gudang − Sisa Pembawaan), 0), Total bon); produk non-flat: Flat gudang = 0; null bila produk flat belum punya flat total. */
   minta_gudang: number | null;
   /** Sisa Pembawaan > Flat gudang: input perlu diperiksa. */
   sisa_melebihi_flat: boolean;
@@ -49,10 +49,11 @@ export type DataRincian = {
 /**
  * Data tab Rincian Bon Stok (keputusan No. 34), dari data_cetak_stok + _pecah_bks. Pemanggil wajib sudah memanggil wajibPeran("admin").
  * Total bon = Bon awal + Penambahan; Minta ke gudang = Total bon − (Flat gudang − Sisa Pembawaan) bila positif, maksimal Total bon.
+ * Produk non-flat tanpa flat total dihitung dengan Flat gudang 0 (hasilnya = Total bon); produk flat tanpa flat total tetap null.
  * Jumlah rokok: bal = Σ bal per produk (isi per bal bisa berbeda); sisa bks gabungan dipecah ke slop/bks.
  * `produk` sudah terurut (urutkanProduk). Mengembalikan null bila gagal.
  */
-export async function muatRincianBon(supabase: Klien, tanggal: string, produk: Pick<BarisProdukBon, "id" | "kategori">[]): Promise<DataRincian | null> {
+export async function muatRincianBon(supabase: Klien, tanggal: string, produk: Pick<BarisProdukBon, "id" | "kategori" | "is_flat">[]): Promise<DataRincian | null> {
   const { data, error } = await supabase.rpc("data_cetak_stok", { p_tanggal: tanggal });
   if (error) return null;
   const d = data as DataCetakStok;
@@ -74,6 +75,8 @@ export async function muatRincianBon(supabase: Klien, tanggal: string, produk: P
       daftar.map(async ({ p, b }) => {
         const total = b.bon_awal + b.penambahan;
         const bks = p.kategori === "rokok" && b.satuan === "bks";
+        // Pakai produk.is_flat, bukan b.flat: b.flat bernilai false untuk produk flat yang hanya punya penambahan.
+        const flatRumus = b.flat_total ?? (p.is_flat ? null : 0);
         const rincian: BarisRincian = {
           produk_id: p.id,
           nama: b.nama,
@@ -85,7 +88,7 @@ export async function muatRincianBon(supabase: Klien, tanggal: string, produk: P
           penambahan: b.penambahan,
           sisa_pembawaan: b.sisa_pembawaan,
           total_bon: total,
-          minta_gudang: b.flat_total == null ? null : Math.min(Math.max(total - (b.flat_total - b.sisa_pembawaan), 0), total),
+          minta_gudang: flatRumus == null ? null : Math.min(Math.max(total - (flatRumus - b.sisa_pembawaan), 0), total),
           sisa_melebihi_flat: b.flat_total != null && b.sisa_pembawaan > b.flat_total,
           bks,
           pecah: bks ? await pecahBks(total, b.isi_per_bal) : null,
