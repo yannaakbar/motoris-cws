@@ -100,7 +100,10 @@ export type BarisStok = {
   sisa_pecah: Pecah;
 };
 
-export type DataCetakStok = { tanggal: string; rokok: BarisStok[]; gonusa: BarisStok[]; tanpa_bon_awal: BarisStok[] };
+/** Motoris yang punya bon tanggal itu (Σ bon awal + penambahan > 0) dan status rekapnya (keputusan No. 35 B). */
+export type RekapMotorisStok = { sudah: number; total: number; belum: { karyawan_id: string; nama: string }[] };
+
+export type DataCetakStok = { tanggal: string; rokok: BarisStok[]; gonusa: BarisStok[]; tanpa_bon_awal: BarisStok[]; rekap_motoris: RekapMotorisStok };
 
 export type ProdukRekap = {
   id: string;

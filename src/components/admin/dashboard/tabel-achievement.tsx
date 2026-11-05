@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { BADGE_KESELURUHAN, KELAS_BAR, LABEL_BADGE, type AchievementKaryawan } from "@/lib/achievement";
+import { BADGE_KESELURUHAN, KELAS_BAR, LABEL_BADGE, teksInfoPeriode, teksResmi, type AchievementKaryawan } from "@/lib/achievement";
 import { formatBulat } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { INFO_KPI } from "@/lib/validasi/target";
@@ -35,6 +35,7 @@ const cariNamaAtauId: FilterFn<AchievementKaryawan> = (row, _kolom, nilai: strin
 function DetailKpi({ data }: { data: AchievementKaryawan }) {
   return (
     <div className="overflow-x-auto">
+      <p className="pb-1 text-xs text-muted-foreground">{teksInfoPeriode(data)}</p>
       <table className="w-full min-w-[560px] text-sm">
         <thead className="text-xs text-muted-foreground">
           <tr>
@@ -52,7 +53,10 @@ function DetailKpi({ data }: { data: AchievementKaryawan }) {
             <tr key={b.kpi} className="border-t border-border/60">
               <td className="py-1.5 font-medium">{INFO_KPI[b.kpi].label}</td>
               <td className="py-1.5 text-right tabular-nums">{formatBulat(b.target)}</td>
-              <td className="py-1.5 text-right tabular-nums">{formatBulat(b.realisasi)}</td>
+              <td className="py-1.5 text-right tabular-nums">
+                {formatBulat(b.realisasi)}
+                {teksResmi(b) && <div className="text-[11px] text-muted-foreground">{teksResmi(b)}</div>}
+              </td>
               <td className="py-1.5 pl-4">
                 <div className="flex items-center gap-2">
                   <BarAchievement persen={b.persen} badge={b.badge} className="flex-1" />

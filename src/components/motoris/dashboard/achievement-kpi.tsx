@@ -1,5 +1,5 @@
 import { BadgeAchievementKpi, BarAchievement } from "@/components/dashboard/badge-achievement";
-import type { AchievementKaryawan, BarisAchievement } from "@/lib/achievement";
+import { teksResmi, type AchievementKaryawan, type BarisAchievement } from "@/lib/achievement";
 import { formatBulat } from "@/lib/format";
 import { INFO_KPI } from "@/lib/validasi/target";
 
@@ -13,7 +13,7 @@ function Angka({ label, nilai }: { label: string; nilai: string }) {
 }
 
 function ItemKpi({ b }: { b: BarisAchievement }) {
-  const rata = b.kebutuhan_per_hari != null;
+  const resmi = teksResmi(b);
   return (
     <li className="space-y-2 py-3 first:pt-0 last:pb-0">
       <div className="flex items-center justify-between gap-2">
@@ -27,12 +27,13 @@ function ItemKpi({ b }: { b: BarisAchievement }) {
       <div className="grid grid-cols-3 gap-2">
         <Angka label="Realisasi / target" nilai={`${formatBulat(b.realisasi)} / ${formatBulat(b.target)}`} />
         <Angka label="Kekurangan" nilai={formatBulat(b.kekurangan)} />
-        {rata ? (
-          <Angka label="Butuh per hari" nilai={b.sisa_hk > 0 ? formatBulat(b.kebutuhan_per_hari) : "—"} />
+        {b.kpi === "hk" ? (
+          <Angka label="Sisa HK" nilai={formatBulat(b.sisa_hk)} />
         ) : (
-          <Angka label={b.kpi === "hk" ? "Sisa HK" : "Satuan"} nilai={b.kpi === "hk" ? formatBulat(b.sisa_hk) : "total"} />
+          <Angka label="Butuh per hari" nilai={b.sisa_hk > 0 ? formatBulat(b.kebutuhan_per_hari) : "—"} />
         )}
       </div>
+      {resmi && <p className="text-[11px] text-muted-foreground">{resmi}</p>}
     </li>
   );
 }

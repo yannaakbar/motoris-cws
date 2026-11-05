@@ -2364,9 +2364,17 @@ select pg_temp.harus_gagal($$select public.simpan_rekap_harian(pg_temp.rekap21(7
   'Setoran hari ini sudah dicetak%', 'Setelah cetak ulang motoris ditolak lagi');
 commit;
 
+-- Uji rumus Cetak Stok lama: tandai semua motoris yang punya mutasi tanggal itu sudah rekap (keputusan No. 35 B).
+create or replace function pg_temp.semua_rekap(p_tanggal date) returns void language sql as $$
+  insert into public.rekap_harian (karyawan_id, tanggal)
+  select distinct m.karyawan_id, m.tanggal from public.stok_mutasi m
+  where m.tanggal = p_tanggal
+    and not exists (select 1 from public.rekap_harian r where r.karyawan_id = m.karyawan_id and r.tanggal = m.tanggal and r.dihapus_pada is null);
+$$;
 -- Cetak stok 2 Feb 2027 (keputusan No. 20 & 33). Tanpa set role (temp table), klaim admin tetap dipakai is_admin().
 begin;
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.semua_rekap('2027-02-02');
 create temp table _stok21 on commit drop as select public.data_cetak_stok('2027-02-02') as d;
 select pg_temp.cek((select (e ->> 'stok_awal', e ->> 'jumlah_motoris', e ->> 'bon_awal', e ->> 'selisih_bon_awal', e ->> 'flat')
                          = ('30', '3', '20', '10', 'true')
@@ -2597,6 +2605,7 @@ select pg_temp.cek((select count(*) = 2 from public.stok_mutasi
 
 -- Temp table tidak bisa dibuat sebagai authenticated.
 reset role;
+select pg_temp.semua_rekap('2030-03-04');
 create temp table _stok23a on commit drop as select public.data_cetak_stok('2030-03-04') as d;
 grant select on _stok23a to authenticated;
 set local role authenticated;
@@ -2626,6 +2635,7 @@ select pg_temp.tambah23('2030-03-05', 1, 'AR', 330);
 select pg_temp.tambah23('2030-03-05', 1, 'KT', 120);
 -- Temp table tidak bisa dibuat sebagai authenticated.
 reset role;
+select pg_temp.semua_rekap('2030-03-05');
 create temp table _stok23b on commit drop as select public.data_cetak_stok('2030-03-05') as d;
 grant select on _stok23b to authenticated;
 set local role authenticated;
@@ -2657,6 +2667,7 @@ select public.generate_bon_awal('2030-03-06', jsonb_build_array(pg_temp.item23('
 select pg_temp.cek(pg_temp.flat23('2030-03-06', 'AR') is null, 'Yang sengaja dikosongkan tidak terisi lagi oleh bawaan');
 -- Temp table tidak bisa dibuat sebagai authenticated.
 reset role;
+select pg_temp.semua_rekap('2030-03-06');
 create temp table _stok23c on commit drop as select public.data_cetak_stok('2030-03-06') as d;
 grant select on _stok23c to authenticated;
 set local role authenticated;
@@ -2684,6 +2695,7 @@ select pg_temp.harus_gagal($$select public.generate_bon_awal('2030-03-07', jsonb
 select public.ubah_flat_total('2030-03-08', pg_temp.pid('SC'), 90);
 -- Temp table tidak bisa dibuat sebagai authenticated.
 reset role;
+select pg_temp.semua_rekap('2030-03-08');
 create temp table _stok23d on commit drop as select public.data_cetak_stok('2030-03-08') as d;
 grant select on _stok23d to authenticated;
 set local role authenticated;
@@ -2812,7 +2824,9 @@ select pg_temp.bawa24('2030-03-12', 'LBD', 5);
 
 -- Temp table tidak bisa dibuat sebagai authenticated.
 reset role;
+select pg_temp.semua_rekap('2030-03-11');
 create temp table _stok24a on commit drop as select public.data_cetak_stok('2030-03-11') as d;
+select pg_temp.semua_rekap('2030-03-12');
 create temp table _stok24b on commit drop as select public.data_cetak_stok('2030-03-12') as d;
 grant select on _stok24a, _stok24b to authenticated;
 set local role authenticated;
@@ -2967,6 +2981,184 @@ update public.profiles set status = 'aktif' where id = pg_temp.mot(7);
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000201';
 select pg_temp.harus_gagal($$select pg_temp.set25(1, 'DSP', 5)$$, '%Akses ditolak%', 'Motoris tidak bisa memanggil set_penambahan');
 set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+rollback;
+set uji.hari_ini = '2026-11-06';
+
+-- 26. Achievement hari berjalan (0027, keputusan No. 35 A)
+-- Periode 2–27 Nov 2026 (HK target 20) diaktifkan sementara; semua di-rollback. Motoris A, Dede, C; hari ini dipatok per skenario.
+-- Target EC GDP 12 → target × HK = 240. DSP = KPI GDP (EC), KOP = KPI Kopi (QTY).
+-- Format: target/realisasi/resmi/persen/kekurangan/kebutuhan_per_hari/hari_berjalan/sisa_hk/badge.
+create or replace function pg_temp.mot26(p_n int) returns uuid language sql immutable as $$
+  select ('00000000-0000-0000-0000-000000000' || (300 + p_n))::uuid;
+$$;
+create or replace function pg_temp.ach26(p_n int, p_kpi text) returns text language sql stable as $$
+  select format('%s/%s/%s/%s/%s/%s/%s/%s/%s', target, realisasi, realisasi_resmi, coalesce(persen::text, 'null'), kekurangan,
+                coalesce(kebutuhan_per_hari::text, 'null'), hari_berjalan, sisa_hk, badge)
+  from public.achievement_periode('11111111-0000-0000-0000-000000000005', pg_temp.mot26(p_n))
+  where kpi::text = p_kpi;
+$$;
+create or replace function pg_temp.resmi26() returns text language sql stable as $$
+  select md5(string_agg(format('%s/%s/%s/%s/%s/%s/%s/%s/%s', karyawan_id, hk_aktual, call, ec_p1, ec_p2, ec_gdp, omset, kopi, status_kpi), ',' order by karyawan_id))
+  from public.realisasi_kpi where periode_id = '11111111-0000-0000-0000-000000000005';
+$$;
+
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+set local uji.hari_ini = '2026-11-04';
+insert into auth.users (id, email, raw_app_meta_data) values
+ (pg_temp.mot26(1), 'a26@cws.test',   '{"role":"motoris","nama":"Motoris A","id_karyawan":"KRY301"}'),
+ (pg_temp.mot26(2), 'dede@cws.test',  '{"role":"motoris","nama":"Dede","id_karyawan":"KRY302"}'),
+ (pg_temp.mot26(3), 'c26@cws.test',   '{"role":"motoris","nama":"Motoris C","id_karyawan":"KRY303"}');
+update periode_kpi set status = 'nonaktif' where status = 'aktif';
+update periode_kpi set status = 'aktif', tgl_selesai = '2026-11-27', hk_target = 20 where id = '11111111-0000-0000-0000-000000000005';
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk)
+select '11111111-0000-0000-0000-000000000005', pg_temp.mot26(n), 20, 10, 12, 60, 40, 10, 20 from generate_series(1, 3) n;
+select public.generate_bon_awal(d::date,
+  (select jsonb_agg(jsonb_build_object('produk_id', id, 'qty', 40)) from produk where kode in ('DSP', 'KOP')),
+  array[pg_temp.mot26(1), pg_temp.mot26(2), pg_temp.mot26(3)])
+from unnest(array['2026-11-02', '2026-11-03', '2026-11-04']) d;
+-- A rekap 2, 3, 4 (GDP 5 × 3 = 15; Kopi 2 × 3 = 6); Dede rekap 2 & 4 (GDP 10; Kopi 4); C rekap 2 & 3 (GDP 8), belum rekap hari ini.
+select public._simpan_rekap(pg_temp.mot26(1), d::date, pg_temp.data_rekap(30, 15, 8, 'DSP:5:10,KOP:1:2')) from unnest(array['2026-11-02', '2026-11-03', '2026-11-04']) d;
+select public._simpan_rekap(pg_temp.mot26(2), d::date, pg_temp.data_rekap(30, 15, 8, 'DSP:5:10,KOP:1:2')) from unnest(array['2026-11-02', '2026-11-04']) d;
+select public._simpan_rekap(pg_temp.mot26(3), d::date, pg_temp.data_rekap(30, 15, 8, 'DSP:4:10,KOP:1:2')) from unnest(array['2026-11-02', '2026-11-03']) d;
+
+select pg_temp.cek(pg_temp.ach26(1, 'ec_gdp') = '12/5/5/41/7/14/3/17/jauh',
+  'Motoris A: hari berjalan 3, total 15 → rata 5, sisa 17, butuh ceil((240−15)/17) = 14');
+select pg_temp.cek(pg_temp.ach26(1, 'hk') = '20/3/3/15/17/null/3/17/jauh',
+  'Motoris A: KPI HK kurang 17 = sisa 17 → masih terkejar (bukan waktu_habis)');
+select pg_temp.cek(pg_temp.ach26(1, 'kopi') = '10/6/6/60/4/1/3/17/jauh',
+  'Kopi: realisasi = total 6, sisa 4, butuh ceil(4/17) = 1');
+select pg_temp.cek(pg_temp.ach26(2, 'ec_gdp') = '12/3/5/25/9/14/3/17/jauh',
+  'Dede: rekap 2 dari 3 hari, total 10 → rata berjalan 3, resmi 5, sisa 17, butuh 14');
+select pg_temp.cek(pg_temp.ach26(2, 'hk') = '20/2/2/10/18/null/3/17/waktu_habis',
+  'Dede: KPI HK kurang 18 > sisa 17 → waktu_habis walau periode belum selesai');
+select pg_temp.cek(pg_temp.ach26(3, 'ec_gdp') = '12/4/4/33/8/13/2/18/jauh'
+               and pg_temp.ach26(3, 'hk') = '20/2/2/10/18/null/2/18/jauh',
+  'Motoris C: belum rekap hari ini → hari berjalan 2, sisa 18, KPI HK 18 tidak > 18');
+
+-- Realisasi resmi tidak berubah: tetap total ÷ HK aktual, dan hitung ulang menghasilkan nilai yang sama.
+select pg_temp.cek((select (hk_aktual, ec_gdp, total_ec_gdp) = (2, 5, 10) from realisasi_kpi
+                    where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = pg_temp.mot26(2)),
+  'realisasi_kpi Dede: HK aktual 2, EC GDP resmi 5 (total 10 ÷ 2)');
+create temp table _resmi26 on commit drop as select pg_temp.resmi26() as h;
+select public.hitung_ulang_realisasi('11111111-0000-0000-0000-000000000005');
+select pg_temp.cek((select h from _resmi26) = pg_temp.resmi26(), 'Hitung ulang: realisasi_kpi sama persis');
+
+-- Periode tidak aktif: angka resmi (tabel Periode lalu).
+savepoint s26;
+update periode_kpi set status = 'nonaktif' where id = '11111111-0000-0000-0000-000000000005';
+select pg_temp.cek(pg_temp.ach26(2, 'ec_gdp') = '12/5/5/41/7/13/2/18/jauh'
+               and pg_temp.ach26(2, 'kopi') = '10/4/4/40/6/null/2/18/jauh'
+               and pg_temp.ach26(2, 'hk') = '20/2/2/10/18/null/2/18/jauh',
+  'Periode tidak aktif: realisasi resmi 5, sisa = target HK − HK aktual, Kopi tanpa kebutuhan, tanpa waktu_habis KPI HK');
+rollback to s26;
+
+-- Libur: 3 Nov tanpa bon & tanpa rekap → tidak dihitung.
+savepoint s26;
+delete from rekap_harian where tanggal = '2026-11-03';
+delete from stok_mutasi where tanggal = '2026-11-03';
+delete from bon_stok_harian where tanggal = '2026-11-03';
+select pg_temp.cek(pg_temp.ach26(2, 'hk') = '20/2/2/10/18/null/2/18/jauh'
+               and split_part(pg_temp.ach26(2, 'ec_gdp'), '/', 2) = '5',
+  'Libur 3 Nov: Dede rekap 2 & 4 → hari berjalan 2 (bukan 3), sisa 18, rata 10/2 = 5');
+rollback to s26;
+
+-- Hari dengan rekap tanpa mutasi stok (data migrasi v1.3) tetap dihitung; baris bon_stok_harian saja juga dihitung.
+savepoint s26;
+delete from stok_mutasi where tanggal = '2026-11-03';
+delete from bon_stok_harian where tanggal = '2026-11-03';
+select pg_temp.cek(split_part(pg_temp.ach26(2, 'hk'), '/', 7) = '3', 'Hari dengan rekap tanpa mutasi (data migrasi) tetap dihitung');
+delete from rekap_harian where tanggal = '2026-11-03';
+select pg_temp.cek(split_part(pg_temp.ach26(2, 'hk'), '/', 7) = '2', 'Tanpa rekap & tanpa bon → tidak dihitung');
+insert into bon_stok_harian (tanggal, produk_id, flat_total) values ('2026-11-03', pg_temp.pid('DSP'), 100);
+select pg_temp.cek(split_part(pg_temp.ach26(2, 'hk'), '/', 7) = '3', 'Hari dengan baris bon_stok_harian saja tetap dihitung');
+rollback to s26;
+
+-- Rekap hari ini dihapus (soft delete) → tidak dihitung +1.
+savepoint s26;
+update rekap_harian set dihapus_pada = now() where karyawan_id = pg_temp.mot26(1) and tanggal = '2026-11-04';
+select pg_temp.cek(split_part(pg_temp.ach26(1, 'hk'), '/', 7) = '2', 'Rekap hari ini terhapus → hari berjalan 2');
+rollback to s26;
+
+-- Hari pertama periode: 2 Nov.
+set local uji.hari_ini = '2026-11-02';
+select pg_temp.cek(split_part(pg_temp.ach26(1, 'hk'), '/', 7) = '1', 'Hari pertama, sudah rekap → hari berjalan 1');
+-- Sebelum periode → 0, rata 0, sisa = HK target.
+set local uji.hari_ini = '2026-10-30';
+select pg_temp.cek(pg_temp.ach26(3, 'ec_gdp') = '12/0/4/0/12/12/0/20/jauh',
+  'Sebelum periode: hari berjalan 0, rata 0, sisa = HK target 20, butuh ceil((240−8)/20) = 12');
+-- Setelah periode → sisa 0, kebutuhan 0, belum tercapai = waktu_habis.
+set local uji.hari_ini = '2026-11-30';
+select pg_temp.cek(split_part(pg_temp.ach26(1, 'ec_gdp'), '/', 8) = '0'
+               and split_part(pg_temp.ach26(1, 'ec_gdp'), '/', 6) = '0'
+               and split_part(pg_temp.ach26(1, 'ec_gdp'), '/', 9) = 'waktu_habis'
+               and split_part(pg_temp.ach26(1, 'hk'), '/', 7)::int <= 20,
+  'Setelah periode: sisa 0, kebutuhan 0, waktu_habis, hari berjalan ≤ hari kerja periode');
+-- Setelah periode dengan target HK motoris lebih besar dari hari berjalan → sisa tetap 0.
+update target_kpi set hk = 22 where periode_id = '11111111-0000-0000-0000-000000000005' and karyawan_id = pg_temp.mot26(1);
+select pg_temp.cek(split_part(pg_temp.ach26(1, 'hk'), '/', 8) = '0', 'Setelah periode: sisa 0 walau target HK motoris lebih besar');
+rollback;
+
+-- 27. Cetak Stok: Sisa hanya dari motoris yang sudah rekap (0027, keputusan No. 35 B)
+-- Rabu 13 Mar 2030. D SUPER flat 210, 7 motoris bon 30, pembawaan 0. Motoris & helper dari bagian 23–24. Semua di-rollback.
+create or replace function pg_temp.stok27(p_tanggal date default '2030-03-13', p_kode text default 'DSP') returns text language sql stable as $$
+  select format('%s/%s/%s/%s/%s/%s', e ->> 'stok_awal', e ->> 'sisa', e ->> 'sisa_pembawaan', e ->> 'penjualan', e ->> 'penjualan_rekap', e ->> 'selisih_penjualan')
+  from pg_temp.baris_stok(public.data_cetak_stok(p_tanggal), 'rokok', p_kode) e;
+$$;
+create or replace function pg_temp.status27(p_tanggal date default '2030-03-13') returns text language sql stable as $$
+  select format('%s/%s/%s', r ->> 'sudah', r ->> 'total',
+    coalesce((select string_agg(b ->> 'nama', ',') from jsonb_array_elements(r -> 'belum') b), ''))
+  from (select public.data_cetak_stok(p_tanggal) -> 'rekap_motoris' as r) x;
+$$;
+create or replace function pg_temp.identitas27() returns boolean language sql stable as $$
+  select (e ->> 'stok_awal')::int = (e ->> 'penjualan')::int + (e ->> 'sisa')::int + (e ->> 'sisa_pembawaan')::int
+  from pg_temp.baris_stok(public.data_cetak_stok('2030-03-13'), 'rokok', 'DSP') e;
+$$;
+
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+set local uji.hari_ini = '2030-03-13';
+select public.generate_bon_awal('2030-03-13', jsonb_build_array(pg_temp.item23('DSP', 30, '210')), pg_temp.mot_semua());
+
+select pg_temp.cek(pg_temp.stok27() = '210/0/0/210/0/210' and pg_temp.identitas27()
+               and pg_temp.status27() = '0/7/Flat 1,Flat 2,Flat 3,Flat 4,Flat 5,Flat 6,Flat 7',
+  'Belum ada rekap: Sisa 0, Penjualan 210; 0 dari 7 sudah rekap');
+
+-- 5 motoris rekap: masing-masing sisa 4 → total 20.
+select public._simpan_rekap(pg_temp.mot(n), '2030-03-13', pg_temp.data_rekap(10, 5, 2, 'DSP:5:26')) from generate_series(1, 5) n;
+select pg_temp.cek(pg_temp.stok27() = '210/20/0/190/130/60' and pg_temp.identitas27()
+               and pg_temp.status27() = '5/7/Flat 6,Flat 7',
+  '5 motoris rekap, sisa 20: Penjualan 190; penjualan rekap 130, selisih 60; 5 dari 7, belum Flat 6 & 7');
+
+-- 7 motoris rekap: sisa 7 + 8 → total 35.
+select public._simpan_rekap(pg_temp.mot(6), '2030-03-13', pg_temp.data_rekap(10, 5, 2, 'DSP:5:23'));
+select public._simpan_rekap(pg_temp.mot(7), '2030-03-13', pg_temp.data_rekap(10, 5, 2, 'DSP:5:22'));
+select pg_temp.cek(pg_temp.stok27() = '210/35/0/175/175/0' and pg_temp.identitas27()
+               and pg_temp.status27() = '7/7/',
+  '7 motoris rekap, sisa 35: Penjualan 175; selisih 0; semua sudah rekap');
+
+-- Rekap dihapus (soft delete) tidak dihitung sudah rekap: sisa Flat 7 keluar lagi dari Sisa.
+select public.hapus_rekap((select id from rekap_harian where karyawan_id = pg_temp.mot(7) and tanggal = '2030-03-13' and dihapus_pada is null), 'Uji 27');
+select pg_temp.cek(pg_temp.stok27() = '210/27/0/183/153/30' and pg_temp.identitas27()
+               and pg_temp.status27() = '6/7/Flat 7',
+  'Rekap terhapus: Sisa 27, Penjualan 183, 6 dari 7, belum Flat 7');
+
+-- Sisa Pembawaan tetap mengurangi Penjualan; identitas tetap.
+select pg_temp.bawa24('2030-03-13', 'DSP', 10);
+select pg_temp.cek(pg_temp.stok27() = '210/27/10/173/153/20' and pg_temp.identitas27(),
+  'Sisa Pembawaan 10: Penjualan 173; Stok Awal = Penjualan + Sisa + Sisa Pembawaan');
+
+-- Stok Awal & keluar ke motoris tetap menghitung semua motoris (dasar tab Rincian tidak berubah).
+select pg_temp.cek((select (e ->> 'bon_awal', e ->> 'keluar_ke_motoris', e ->> 'flat_total', e ->> 'jumlah_motoris') = ('210', '210', '210', '7')
+                    from pg_temp.baris_stok(public.data_cetak_stok('2030-03-13'), 'rokok', 'DSP') e),
+  'Bon awal, keluar ke motoris, flat total, jumlah motoris tidak bergantung pada rekap');
+
+-- Y = motoris dengan bon > 0: baris bon awal qty 0 tidak dihitung; penambahan saja dihitung.
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values
+  (pg_temp.mot(1), pg_temp.pid('DSP'), '2030-03-14', 'bon_awal', 0),
+  (pg_temp.mot(2), pg_temp.pid('DSP'), '2030-03-14', 'penambahan', 5);
+select pg_temp.cek(pg_temp.status27('2030-03-14') = '0/1/Flat 2', 'Motoris bon 0 tidak dihitung; hanya penambahan dihitung');
+select pg_temp.cek(pg_temp.status27('2030-03-20') = '0/0/', 'Tanggal tanpa bon: 0 dari 0');
 rollback;
 set uji.hari_ini = '2026-11-06';
 

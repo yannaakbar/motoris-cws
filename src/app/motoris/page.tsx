@@ -9,7 +9,7 @@ import { TabelPeriodeLalu } from "@/components/motoris/dashboard/tabel-periode-l
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { kelompokkanAchievement } from "@/lib/achievement";
+import { kelompokkanAchievement, teksInfoPeriode } from "@/lib/achievement";
 import { wajibPeran } from "@/lib/auth/sesi";
 import { muatRiwayatInsentif } from "@/lib/dashboard/insentif";
 import { muatAchievement, muatPeriodeAktifDanLalu } from "@/lib/dashboard/periode";
@@ -149,7 +149,7 @@ export default async function DashboardMotoris() {
             <div>
               <CardTitle className="text-base">Achievement</CardTitle>
               <CardDescription className="text-xs">
-                {achAktif ? `Sisa ${achAktif.sisa_hk} HK · HK ${achAktif.hk_aktual}/${achAktif.hk_target}` : formatPeriode(aktif.bulan, aktif.tahun)}
+                {achAktif ? teksInfoPeriode(achAktif) : formatPeriode(aktif.bulan, aktif.tahun)}
               </CardDescription>
             </div>
             {achAktif && <BadgeAchievementKpi badge={achAktif.badge_keseluruhan} />}
@@ -169,7 +169,8 @@ export default async function DashboardMotoris() {
                 {!achAktif.ada_rekap && <p className="text-xs text-muted-foreground">Belum ada rekap periode ini — realisasi masih 0.</p>}
                 <AchievementKpi data={achAktif} />
                 <p className="text-[11px] text-muted-foreground">
-                  Realisasi = rata-rata per HK aktual (Kopi = total). Butuh per hari = sisa yang harus dikejar ÷ sisa HK, dibulatkan ke atas.
+                  Realisasi = total ÷ hari berjalan (Kopi = total). Hari berjalan = hari kerja yang sudah lewat + hari ini bila sudah rekap. Butuh per hari = sisa yang harus
+                  dikejar ÷ sisa HK, dibulatkan ke atas. Angka resmi untuk insentif = total ÷ HK aktual.
                 </p>
               </>
             )}

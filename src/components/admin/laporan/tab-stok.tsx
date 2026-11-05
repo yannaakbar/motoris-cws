@@ -18,7 +18,7 @@ function Pecah({ p }: { p: BarisStok["bawaan_pecah"] }) {
   );
 }
 
-function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[]; bantu: boolean }) {
+function TabelStok({ judul, baris, bantu, semuaRekap }: { judul: string; baris: BarisStok[]; bantu: boolean; semuaRekap: boolean }) {
   return (
     <Card>
       <CardHeader>
@@ -60,7 +60,7 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
                   </div>
                   {b.peringatan && <Badge className="mt-1 whitespace-normal bg-warning text-warning-foreground">{b.peringatan}</Badge>}
                   {b.penjualan < 0 && <Badge variant="destructive" className="mt-1 whitespace-normal">Penjualan minus</Badge>}
-                  {b.selisih_penjualan > 0 && (
+                  {semuaRekap && b.selisih_penjualan > 0 && (
                     <p className="mt-1 max-w-72 text-sm text-muted-foreground">
                       Stok flat belum keluar/dikembalikan sebanyak {formatBulat(b.selisih_penjualan)} — isi Sisa Pembawaan bila barang kembali ke gudang
                     </p>
@@ -111,12 +111,14 @@ function TabelStok({ judul, baris, bantu }: { judul: string; baris: BarisStok[];
 
 export function TabStok({ data }: { data: DataCetakStok }) {
   const kosong = !data.rokok.length && !data.gonusa.length && !data.tanpa_bon_awal.length;
+  const { sudah, total, belum } = data.rekap_motoris;
+  const semuaRekap = belum.length === 0;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-base text-muted-foreground">
           Stok Awal: produk flat = flat total; bila flat total kosong = flat per motoris × jumlah motoris yang di-generate (sementara). Non-flat atau tanpa bon awal:
-          bon awal + penambahan. Sisa = sisa stok motoris. Penjualan = Stok Awal − Sisa − Sisa Pembawaan. Keterangan dan kolom di kanan Sisa pembawaan hanya tampilan
+          bon awal + penambahan. Sisa = sisa stok motoris yang sudah rekap (yang belum dihitung 0). Penjualan = Stok Awal − Sisa − Sisa Pembawaan. Keterangan dan kolom di kanan Sisa pembawaan hanya tampilan
           bantu, tidak dicetak.
         </p>
         {!kosong && (
@@ -127,13 +129,21 @@ export function TabStok({ data }: { data: DataCetakStok }) {
           </Button>
         )}
       </div>
+      {total > 0 && (
+        <div className="rounded-md border p-3 text-base">
+          <span className="font-medium">
+            {sudah} dari {total} motoris sudah rekap
+          </span>
+          {!semuaRekap && <p className="text-sm text-muted-foreground">Belum rekap: {belum.map((m) => m.nama).join(", ")}</p>}
+        </div>
+      )}
       {kosong ? (
         <p className="rounded-md border p-6 text-center text-base text-muted-foreground">Belum ada bon stok pada {formatTanggal(data.tanggal)}.</p>
       ) : (
         <>
-          {data.rokok.length > 0 && <TabelStok judul="Rokok (bks)" baris={data.rokok} bantu />}
-          {data.gonusa.length > 0 && <TabelStok judul="Kopi / Gonusa" baris={data.gonusa} bantu={false} />}
-          {data.tanpa_bon_awal.length > 0 && <TabelStok judul="Penambahan non flat" baris={data.tanpa_bon_awal} bantu />}
+          {data.rokok.length > 0 && <TabelStok judul="Rokok (bks)" baris={data.rokok} bantu semuaRekap={semuaRekap} />}
+          {data.gonusa.length > 0 && <TabelStok judul="Kopi / Gonusa" baris={data.gonusa} bantu={false} semuaRekap={semuaRekap} />}
+          {data.tanpa_bon_awal.length > 0 && <TabelStok judul="Penambahan non flat" baris={data.tanpa_bon_awal} bantu semuaRekap={semuaRekap} />}
         </>
       )}
     </div>

@@ -1,7 +1,7 @@
 import type { StatusKpi } from "@/lib/validasi/realisasi";
 import type { KodeKpi } from "@/lib/validasi/target";
 
-// Semua angka dihitung fungsi Postgres public.achievement_periode (0018); di sini hanya tipe & tampilan.
+// Semua angka dihitung fungsi Postgres public.achievement_periode (0027); di sini hanya tipe & tampilan.
 
 export type BadgeAchievement = "over" | "tercapai" | "hampir" | "jauh" | "waktu_habis" | "tanpa_target";
 export type BadgeKeseluruhan = Exclude<BadgeAchievement, "over">;
@@ -29,6 +29,9 @@ export type BarisAchievement = {
   is_override: boolean;
   status_kpi: StatusKpi | null;
   dihitung_pada: string | null;
+  /** Nilai resmi dari realisasi_kpi (total ÷ HK aktual); `realisasi` = rata-rata berjalan di periode aktif. */
+  realisasi_resmi: number;
+  hari_berjalan: number;
 };
 
 /** Achievement satu karyawan (7 KPI urut EC P1 … HK). */
@@ -41,6 +44,7 @@ export type AchievementKaryawan = Pick<
   | "hk_target"
   | "hk_aktual"
   | "sisa_hk"
+  | "hari_berjalan"
   | "badge_keseluruhan"
   | "ada_target"
   | "ada_rekap"
@@ -62,6 +66,7 @@ export function kelompokkanAchievement(baris: BarisAchievement[]): AchievementKa
         hk_target: b.hk_target,
         hk_aktual: b.hk_aktual,
         sisa_hk: b.sisa_hk,
+        hari_berjalan: b.hari_berjalan,
         badge_keseluruhan: b.badge_keseluruhan,
         ada_target: b.ada_target,
         ada_rekap: b.ada_rekap,
@@ -75,6 +80,16 @@ export function kelompokkanAchievement(baris: BarisAchievement[]): AchievementKa
   }
   for (const k of peta.values()) k.kpi.sort((a, b) => a.urutan - b.urutan);
   return [...peta.values()];
+}
+
+/** Keterangan realisasi resmi; hanya bila berbeda dari angka utama (rata-rata berjalan). */
+export function teksResmi(b: Pick<BarisAchievement, "realisasi" | "realisasi_resmi">): string | null {
+  return b.realisasi === b.realisasi_resmi ? null : `resmi: ${b.realisasi_resmi.toLocaleString("id-ID")} (÷ HK aktual)`;
+}
+
+/** Info periode: "Hari berjalan 3 · HK aktual 2 · Sisa HK 17". */
+export function teksInfoPeriode(k: Pick<AchievementKaryawan, "hari_berjalan" | "hk_aktual" | "sisa_hk">): string {
+  return `Hari berjalan ${k.hari_berjalan} · HK aktual ${k.hk_aktual} · Sisa HK ${k.sisa_hk}`;
 }
 
 export const LABEL_BADGE: Record<BadgeAchievement, string> = {
