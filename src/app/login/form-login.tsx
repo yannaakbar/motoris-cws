@@ -6,12 +6,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { InfoLogin } from "@/lib/auth/konstanta";
+import { PARAM_TUJUAN, type InfoLogin } from "@/lib/auth/konstanta";
 import { masuk, type StateLogin } from "./actions";
 
 const stateAwal: StateLogin = { pesan: null, email: "" };
 
-export function FormLogin({ info }: { info: InfoLogin | null }) {
+export function FormLogin({ info, tujuan = null }: { info: InfoLogin | null; tujuan?: string | null }) {
   const [state, aksi, sedangProses] = useActionState(masuk, stateAwal);
   const [lihatPassword, setLihatPassword] = useState(false);
 
@@ -21,6 +21,7 @@ export function FormLogin({ info }: { info: InfoLogin | null }) {
 
   return (
     <form action={aksi} className="space-y-4" noValidate>
+      {tujuan && <input type="hidden" name={PARAM_TUJUAN} value={tujuan} />}
       {pesanTampil && (
         <Alert
           variant={pesanTampil.jenis === "galat" ? "destructive" : "default"}

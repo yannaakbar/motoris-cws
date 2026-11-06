@@ -5,8 +5,12 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { skemaLogin } from "@/lib/validasi/auth";
 import {
+  BERANDA,
+  PARAM_TUJUAN,
   PESAN_GALAT_SISTEM,
+  pathTujuanAman,
   pesanTerkunci,
+  type Peran,
   type HasilLoginGagal,
 } from "@/lib/auth/konstanta";
 
@@ -84,5 +88,16 @@ export async function masuk(_sebelumnya: StateLogin, formData: FormData): Promis
   // 4. Cabut refresh token sesi lama di perangkat lain.
   await supabase.auth.signOut({ scope: "others" });
 
+  // 5. Kembali ke halaman tujuan (mis. notifikasi yang diketuk saat sesi habis) bila sesuai peran.
+  //    Peran dari app_metadata (diisi server). Selain itu ke "/" → proxy mengarahkan ke beranda.
+  const tujuan = pathTujuanAman(formData.get(PARAM_TUJUAN));
+  if (tujuan) {
+    const { data: klaim } = await supabase.auth.getClaims();
+    const peran = (klaim?.claims?.app_metadata as { role?: Peran } | undefined)?.role;
+    const beranda = peran ? BERANDA[peran] : null;
+    if (beranda && (tujuan === beranda || tujuan.startsWith(`${beranda}/`) || tujuan.startsWith(`${beranda}?`))) {
+      redirect(tujuan);
+    }
+  }
   redirect("/");
 }

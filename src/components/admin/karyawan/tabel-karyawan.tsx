@@ -16,6 +16,7 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  BellRing,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -33,6 +34,7 @@ import {
 import { toast } from "sonner";
 import {
   aktifkanKaryawan,
+  kirimNotifikasiUjiKaryawan,
   nonaktifkanKaryawan,
   resetPasswordKaryawan,
   type HasilAksiKaryawan,
@@ -110,7 +112,16 @@ function JudulUrut({ judul, arah, onKlik }: { judul: string; arah: false | "asc"
   );
 }
 
-export function TabelKaryawan({ data, saranId }: { data: BarisKaryawan[]; saranId: string }) {
+export function TabelKaryawan({
+  data,
+  saranId,
+  perangkat = {},
+}: {
+  data: BarisKaryawan[];
+  saranId: string;
+  /** Jumlah perangkat yang berlangganan notifikasi per karyawan_id. */
+  perangkat?: Record<string, number>;
+}) {
   const [cari, setCari] = useState("");
   const [filterKolom, setFilterKolom] = useState<ColumnFiltersState>([]);
   const [urutan, setUrutan] = useState<SortingState>([{ id: "id_karyawan", desc: false }]);
@@ -188,6 +199,13 @@ export function TabelKaryawan({ data, saranId }: { data: BarisKaryawan[]; saranI
                 <DropdownMenuItem onClick={() => setKonfirmasi({ jenis: "reset", karyawan: k })}>
                   <KeyRound /> Reset password
                 </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={k.status !== "aktif" || !perangkat[k.id]}
+                  onClick={() => kirimUji(k)}
+                >
+                  <BellRing /> Kirim notifikasi uji
+                  <span className="ml-auto text-xs text-muted-foreground">{perangkat[k.id] ?? 0}</span>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 {k.status === "aktif" ? (
                   <DropdownMenuItem
@@ -207,7 +225,7 @@ export function TabelKaryawan({ data, saranId }: { data: BarisKaryawan[]; saranI
         },
       },
     ],
-    [],
+    [perangkat],
   );
 
   // TanStack Table v8 belum kompatibel dengan React Compiler; komponen ini memang tidak di-memo.
@@ -232,6 +250,20 @@ export function TabelKaryawan({ data, saranId }: { data: BarisKaryawan[]; saranI
   const adaFilter = cari !== "" || filterStatus !== "semua";
   const halaman = tabel.getState().pagination.pageIndex + 1;
   const totalHalaman = Math.max(1, tabel.getPageCount());
+
+  function kirimUji(karyawan: BarisKaryawan) {
+    const id = toast.loading(`Mengirim notifikasi uji ke ${karyawan.nama}…`);
+    void (async () => {
+      let hasil: HasilAksiKaryawan;
+      try {
+        hasil = await kirimNotifikasiUjiKaryawan(karyawan.id);
+      } catch {
+        hasil = { ok: false, pesan: PESAN_GAGAL_TERHUBUNG };
+      }
+      if (hasil.ok) toast.success(hasil.pesan, { id });
+      else toast.error(hasil.pesan, { id });
+    })();
+  }
 
   function jalankanKonfirmasi() {
     if (!konfirmasi) return;

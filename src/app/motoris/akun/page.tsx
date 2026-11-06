@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { KeyRound, LogOut } from "lucide-react";
+import { KartuNotifikasi } from "@/components/motoris/kartu-notifikasi";
 import { SlipGajiMotoris } from "@/components/motoris/slip-gaji";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,7 @@ type ProfilSingkat = {
   jabatan: string | null;
   dso: string | null;
   no_hp: string | null;
+  notifikasi_aktif: boolean;
 };
 
 export default async function HalamanAkun() {
@@ -32,7 +34,7 @@ export default async function HalamanAkun() {
   } = await supabase.auth.getUser();
   const [{ data: profil }, { data: slip }] = await Promise.all([
     user
-      ? supabase.from("profiles").select("id_karyawan, email, jabatan, dso, no_hp").eq("id", user.id).maybeSingle<ProfilSingkat>()
+      ? supabase.from("profiles").select("id_karyawan, email, jabatan, dso, no_hp, notifikasi_aktif").eq("id", user.id).maybeSingle<ProfilSingkat>()
       : Promise.resolve({ data: null }),
     // RLS slip_gaji: motoris hanya melihat slip miliknya yang sudah dibayar.
     supabase
@@ -81,6 +83,11 @@ export default async function HalamanAkun() {
           </dl>
         </CardContent>
       </Card>
+
+      <KartuNotifikasi
+        vapidPublik={process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || null}
+        notifikasiAktif={profil?.notifikasi_aktif ?? true}
+      />
 
       <SlipGajiMotoris slip={slip ?? []} />
 

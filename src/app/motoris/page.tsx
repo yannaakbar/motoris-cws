@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Banknote, CalendarClock, ClipboardCheck, Gift, TriangleAlert } from "lucide-react";
+import { Banknote, Bell, CalendarClock, ChevronRight, ClipboardCheck, Gift, TriangleAlert } from "lucide-react";
 import { BadgeAchievementKpi } from "@/components/dashboard/badge-achievement";
 import { KartuRingkas } from "@/components/dashboard/kartu-ringkas";
 import { SegarkanRealtime } from "@/components/dashboard/segarkan-realtime";
@@ -26,7 +26,8 @@ async function muatData() {
   const supabase = await createClient();
   const { data: auth } = await supabase.auth.getUser();
   const { aktif, lalu } = await muatPeriodeAktifDanLalu(supabase, hariIniJakarta());
-  const [achAktif, achLalu, insentif, slip] = await Promise.all([
+  const uid = auth.user?.id ?? null;
+  const [achAktif, achLalu, insentif, slip, profil, langganan] = await Promise.all([
     muatAchievement(supabase, aktif?.id),
     muatAchievement(supabase, lalu?.id),
     // RLS: motoris hanya miliknya; slip hanya yang sudah dibayar.
@@ -40,9 +41,17 @@ async function muatData() {
       .order("bulan", { ascending: false })
       .limit(1)
       .maybeSingle<SlipTerakhir>(),
+    // Banner "Aktifkan notifikasi" (Langkah 15b). RLS: hanya milik sendiri.
+    uid
+      ? supabase.from("profiles").select("notifikasi_aktif").eq("id", uid).maybeSingle<{ notifikasi_aktif: boolean }>()
+      : Promise.resolve({ data: null }),
+    supabase.from("push_langganan").select("id", { count: "exact", head: true }),
   ]);
   return {
-    uid: auth.user?.id ?? null,
+    uid,
+    // Belum pernah menyalakan di perangkat mana pun dan tidak sengaja dimatikan.
+    ajakNotifikasi:
+      !!process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() && (profil.data?.notifikasi_aktif ?? false) && (langganan.count ?? 1) === 0,
     aktif,
     lalu,
     achAktif: kelompokkanAchievement(achAktif)[0] ?? null,
@@ -64,7 +73,7 @@ export default async function DashboardMotoris() {
       </Alert>
     );
   }
-  const { uid, aktif, lalu, achAktif, achLalu, insentif, slip } = data;
+  const { uid, aktif, lalu, achAktif, achLalu, insentif, slip, ajakNotifikasi } = data;
 
   return (
     <div className="space-y-3">
@@ -82,6 +91,20 @@ export default async function DashboardMotoris() {
           />
         )}
       </div>
+
+      {ajakNotifikasi && (
+        <Link
+          href="/motoris/akun#notifikasi"
+          className="flex min-h-11 items-center gap-3 rounded-lg border border-accent bg-accent/30 px-3 py-2 text-sm"
+        >
+          <Bell className="size-4 shrink-0" />
+          <span className="flex-1">
+            <span className="font-medium">Aktifkan notifikasi</span>
+            <span className="block text-xs text-muted-foreground">Bon siap, info KPI, dan pengingat rekap.</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+        </Link>
+      )}
 
       {/* Target periode aktif */}
       <Card className="gap-2 py-4">

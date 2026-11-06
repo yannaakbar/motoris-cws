@@ -4,6 +4,7 @@
 //   /icons/*         (ikon PWA)
 // Halaman, data RSC, Server Action, API, dan /cetak TIDAK pernah disentuh:
 // semuanya butuh login dan harus selalu diambil dari server.
+// Bagian bawah: penerima notifikasi Web Push (tidak menyimpan apa pun ke cache).
 const CACHE = "motoris-statis-v1";
 // Setiap deploy menghasilkan nama file baru; batasi jumlah entri agar cache lama tidak menumpuk.
 const MAKS_ENTRI = 300;
@@ -45,5 +46,53 @@ self.addEventListener("fetch", (event) => {
       }
       return res;
     }),
+  );
+});
+
+// ---------- Notifikasi Web Push (Langkah 15b, keputusan No. 31) ----------
+// Payload dari server (src/lib/notifikasi/teks.ts): { judul, isi, url, tag }.
+// Hanya path internal yang dibuka saat notifikasi diketuk.
+function pathAman(url) {
+  return typeof url === "string" && url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\") ? url : "/";
+}
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { isi: event.data ? event.data.text() : "" };
+  }
+  const judul = data.judul || "Motoris CWS";
+  event.waitUntil(
+    self.registration.showNotification(judul, {
+      body: data.isi || "",
+      icon: "/icons/ikon-192.png",
+      tag: data.tag || undefined,
+      renotify: Boolean(data.tag),
+      data: { url: pathAman(data.url) },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const tujuan = new URL(pathAman(event.notification.data && event.notification.data.url), self.location.origin).href;
+  event.waitUntil(
+    (async () => {
+      const daftar = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // Pakai tab aplikasi yang sudah terbuka: fokus lalu pindah ke halaman tujuan.
+      for (const klien of daftar) {
+        if (new URL(klien.url).origin !== self.location.origin) continue;
+        try {
+          const terfokus = await klien.focus();
+          if ("navigate" in terfokus) await terfokus.navigate(tujuan);
+          return;
+        } catch {
+          // Lanjut: buka jendela baru.
+        }
+      }
+      await self.clients.openWindow(tujuan);
+    })(),
   );
 });

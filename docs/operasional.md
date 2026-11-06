@@ -16,6 +16,10 @@ Vercel → proyek → **Settings → Environment Variables** (centang Production
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | Supabase → Project Settings → API |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `sb_publishable_...` | boleh terlihat di browser |
 | `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_...` / service_role | **rahasia**, hanya dipakai server (`src/lib/env-server.ts`, `src/lib/supabase/admin.ts`, keduanya `server-only`) |
+| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | kunci publik VAPID | notifikasi (§6); boleh terlihat di browser; dibaca saat **build** |
+| `VAPID_PRIVATE_KEY` | kunci privat VAPID | **rahasia** (§6) |
+| `VAPID_SUBJECT` | `mailto:<email-admin>` | kontak pengirim untuk layanan push (§6) |
+| `CRON_SECRET` | acak ≥ 32 karakter | **rahasia**; sama dengan isi Vault Supabase (§6) |
 
 Setelah mengubah env, lakukan **Redeploy** (env baru hanya berlaku untuk build berikutnya).
 
@@ -180,7 +184,7 @@ Lainnya:
 ### Harian (Senin–Jumat)
 | Kapan | Menu | Langkah |
 |---|---|---|
-| Pagi, sebelum motoris berangkat | **Bon Stok → Bon awal** | Pilih tanggal hari ini → **Generate bon awal** untuk motoris yang bekerja. Periksa ringkasan "sudah/belum bon". Generate ulang tidak menimpa bon yang sudah ada. |
+| Pagi, sebelum motoris berangkat (idealnya sebelum 08.30) | **Bon Stok → Bon awal** | Pilih tanggal hari ini → **Generate bon awal** untuk motoris yang bekerja. Periksa ringkasan "sudah/belum bon". Generate ulang tidak menimpa bon yang sudah ada. Notifikasi "Bon stok hari ini sudah siap" terkirim 08.30; bila generate setelah 08.30, notifikasi langsung terkirim saat generate (§6). |
 | Siang (bila perlu) | **Bon Stok → Per karyawan** | Tambah penambahan stok; motoris tanpa bon tidak bisa mengisi QTY rekap. |
 | Sore | **Dashboard** | Cek kartu "Belum rekap hari ini"; ingatkan motoris yang belum. |
 | Sore, setelah semua rekap masuk | **Bon Stok → Sisa pembawaan** | Isi sisa barang yang dibawa pulang. |
@@ -219,3 +223,64 @@ Lainnya:
 - Cek Supabase Dashboard → **Usage** (batas Free: database 500 MB, storage 1 GB).
 - Proyek Supabase Free dijeda bila tidak dipakai seminggu; pemakaian harian aplikasi mencegahnya.
   Bila terjeda: Dashboard → **Restore project**.
+
+---
+
+## 6. Notifikasi Web Push (Langkah 15b, keputusan No. 31)
+
+| Jenis | Kapan (Senin–Jumat) | Penerima | Diketuk membuka |
+|---|---|---|---|
+| Bon stok hari ini sudah siap | 08.30 WIB; bila bon hari ini di-generate setelah 08.30 → saat generate | motoris aktif yang punya bon hari itu | Stok |
+| Informasi KPI | 09.30 WIB | motoris aktif yang punya bon hari itu, hari ini dalam periode aktif | KPI |
+| Jangan lupa isi rekapan harian | 14.00 WIB | motoris aktif dengan bon hari ini, belum rekap, setoran rokok belum dicetak | Rekap |
+
+Semua penerima harus menyalakan notifikasi di **Akun → Notifikasi** (sakelar). Setiap jenis paling banyak
+sekali per motoris per hari (tabel `notifikasi_terkirim`). Penjadwal: pg_cron + pg_net Supabase memanggil
+`POST /api/notifikasi/jadwal?jenis=...` dengan `Authorization: Bearer <CRON_SECRET>` (bukan Vercel Cron).
+
+### 6a. Aktivasi (sekali, urut)
+1. **Migration**: `npx supabase db push --linked` (0028).
+2. **Kunci VAPID** (sekali; jangan diganti kecuali bocor — mengganti kunci membuat semua motoris harus
+   menyalakan notifikasi lagi):
+   ```bash
+   npx web-push generate-vapid-keys
+   ```
+   Hasil "Public Key" → `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, "Private Key" → `VAPID_PRIVATE_KEY`.
+3. **CRON_SECRET** (acak 64 karakter heks):
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+4. **Env**: isi `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:<email-admin>`),
+   `CRON_SECRET` di `.env.local` (lokal) dan di Vercel → Settings → Environment Variables (**Production**),
+   lalu **Redeploy** (kunci publik ikut di-build ke halaman).
+5. **Uji perangkat**: login motoris di HP (Chrome Android; iPhone: pasang ke layar utama dulu, iOS 16.4+)
+   → **Akun → Notifikasi** → nyalakan → izinkan. Admin: **Karyawan** → ⋯ pada motoris itu →
+   **Kirim notifikasi uji** (angka di kanan = jumlah perangkat terdaftar). Notifikasi uji tidak dicatat.
+6. **Penjadwal**: buka `docs/notifikasi_penjadwal.sql`, isi `<URL_APLIKASI>` & `<CRON_SECRET>`, jalankan
+   langkah 1–3 di Supabase → SQL Editor. Uji sekali dengan perintah "Uji satu kali" di file itu, lalu lihat
+   `net._http_response` (harus 200).
+
+### 6b. Uji lokal
+Service worker hanya aktif di build produksi:
+```bash
+npm run build
+```
+```bash
+npm run start
+```
+Buka `http://localhost:3000` di Chrome (localhost dianggap aman untuk push), login motoris, nyalakan notifikasi,
+lalu panggil jadwal secara manual (ganti `<CRON_SECRET>`):
+```bash
+curl -X POST -H "Authorization: Bearer <CRON_SECRET>" "http://localhost:3000/api/notifikasi/jadwal?jenis=bon_siap"
+```
+Balasan JSON: `penerima`, `terkirim`, `sudah_dikirim` (sudah dikirim hari ini), `tanpa_perangkat`
+(motoris belum menyalakan notifikasi), `gagal`. 401 = rahasia salah; 503 = env belum diisi.
+
+### 6c. Masalah umum
+- **Motoris tidak menerima**: cek di **Karyawan** jumlah perangkatnya (0 = belum menyalakan / langganan
+  kedaluwarsa dan sudah dihapus otomatis); minta motoris membuka **Akun → Notifikasi** dan menyalakan lagi.
+  Cek juga syaratnya (punya bon hari itu, belum rekap, dst.) dan pengaturan notifikasi HP (mode hemat baterai,
+  notifikasi Chrome diizinkan).
+- **Status "Ditolak browser"**: izin notifikasi situs diblokir; ubah di pengaturan situs Chrome lalu muat ulang.
+- **Jadwal tidak jalan**: `cron.job_run_details` & `net._http_response` (lihat `docs/notifikasi_penjadwal.sql`).
+- **Sesi habis**: notifikasi yang diketuk membuka halaman login; setelah login motoris diarahkan ke halaman tujuan.

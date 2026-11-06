@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { RiwayatNotifikasi, type BarisNotifikasiTerkirim } from "@/components/admin/karyawan/riwayat-notifikasi";
 import { TabelKaryawan } from "@/components/admin/karyawan/tabel-karyawan";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { wajibPeran } from "@/lib/auth/sesi";
@@ -11,7 +12,7 @@ export default async function HalamanKaryawan() {
   await wajibPeran("admin");
   const supabase = await createClient();
 
-  const [daftar, semuaId] = await Promise.all([
+  const [daftar, semuaId, langganan, terkirim] = await Promise.all([
     supabase
       .from("profiles")
       .select(KOLOM_KARYAWAN)
@@ -20,7 +21,22 @@ export default async function HalamanKaryawan() {
       .returns<BarisKaryawan[]>(),
     // Saran ID dari semua profil (termasuk admin yang punya ID) agar tidak bentrok.
     supabase.from("profiles").select("id_karyawan").not("id_karyawan", "is", null),
+    // Notifikasi (Langkah 15b): jumlah perangkat per motoris & 50 terkirim terakhir (RLS: admin).
+    supabase.from("push_langganan").select("karyawan_id"),
+    supabase
+      .from("notifikasi_terkirim")
+      .select("id, jenis, tanggal, terkirim_pada, profiles(nama)")
+      .order("terkirim_pada", { ascending: false })
+      .limit(50)
+      .returns<(Omit<BarisNotifikasiTerkirim, "nama"> & { profiles: { nama: string } | null })[]>(),
   ]);
+
+  const perangkat: Record<string, number> = {};
+  for (const l of langganan.data ?? []) perangkat[l.karyawan_id] = (perangkat[l.karyawan_id] ?? 0) + 1;
+  const riwayat: BarisNotifikasiTerkirim[] = (terkirim.data ?? []).map(({ profiles, ...n }) => ({
+    ...n,
+    nama: profiles?.nama ?? "—",
+  }));
 
   const saranId = saranIdBerikutnya((semuaId.data ?? []).map((p) => p.id_karyawan as string));
 
@@ -37,8 +53,9 @@ export default async function HalamanKaryawan() {
           <AlertDescription>Data karyawan gagal dimuat. Muat ulang halaman.</AlertDescription>
         </Alert>
       ) : (
-        <TabelKaryawan data={daftar.data ?? []} saranId={saranId} />
+        <TabelKaryawan data={daftar.data ?? []} saranId={saranId} perangkat={perangkat} />
       )}
+      <RiwayatNotifikasi data={riwayat} galat={!!terkirim.error} />
     </div>
   );
 }

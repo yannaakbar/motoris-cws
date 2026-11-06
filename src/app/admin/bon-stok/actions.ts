@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { PESAN_GALAT_SISTEM } from "@/lib/auth/konstanta";
 import { wajibPeran } from "@/lib/auth/sesi";
+import { kirimSusulanBonSiap } from "@/lib/notifikasi/jadwal";
 import { createClient } from "@/lib/supabase/server";
 import {
   skemaGenerateBon,
@@ -68,6 +70,9 @@ export async function generateBonAwal(input: InputGenerateBon): Promise<HasilAks
   });
   if (error || !data) return galatDb("generate bon awal", error ?? {});
   revalidasi();
+  // Susulan notifikasi "Bon stok hari ini sudah siap" (keputusan No. 31): hanya bon hari ini dan
+  // setelah 08.30 WIB; dikirim setelah respons, kegagalan tidak memengaruhi generate.
+  after(() => kirimSusulanBonSiap(tanggal));
   const { dibuat, dilewati, flat_diubah } = data as { dibuat: number; dilewati: number; flat_diubah?: number };
   // Qty 0 + flat total tidak membuat bon awal; yang tersimpan hanya flat total.
   if (!dibuat && !dilewati && flat_diubah) return { ok: true, pesan: `Flat total tersimpan (${flat_diubah} produk).` };

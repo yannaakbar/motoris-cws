@@ -67,3 +67,22 @@ export function pesanTerkunci(sisaDetik: number): string {
   const menit = Math.max(1, Math.ceil(sisaDetik / 60));
   return `Terlalu banyak percobaan. Coba lagi dalam ${menit} menit.`;
 }
+
+// Parameter ?redirect= di /login: halaman tujuan setelah login (mis. dari notifikasi yang diketuk
+// saat sesi sudah habis). Hanya path internal area aplikasi; selain itu diabaikan (cegah open redirect).
+export const PARAM_TUJUAN = "redirect";
+const AREA_TUJUAN = ["/motoris", "/admin"] as const;
+
+export function pathTujuanAman(nilai: unknown): string | null {
+  if (typeof nilai !== "string" || nilai.length === 0 || nilai.length > 300) return null;
+  if (!nilai.startsWith("/") || nilai.startsWith("//") || nilai.includes("\\")) return null;
+  let url: URL;
+  try {
+    url = new URL(nilai, "http://lokal.invalid");
+  } catch {
+    return null;
+  }
+  if (url.origin !== "http://lokal.invalid") return null;
+  const cocok = AREA_TUJUAN.some((a) => url.pathname === a || url.pathname.startsWith(`${a}/`));
+  return cocok ? url.pathname + url.search : null;
+}

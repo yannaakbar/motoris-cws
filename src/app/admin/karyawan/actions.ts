@@ -5,6 +5,7 @@ import { unstable_rethrow } from "next/navigation";
 import { PESAN_GALAT_SISTEM } from "@/lib/auth/konstanta";
 import { buatPasswordSementara } from "@/lib/auth/password-sementara";
 import { cekPeranAksi } from "@/lib/auth/sesi";
+import { kirimNotifikasiUji } from "@/lib/notifikasi/uji";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { galatPerField, type GalatField } from "@/lib/validasi/auth";
@@ -356,4 +357,13 @@ export async function aktifkanKaryawan(id: string): Promise<HasilAksiKaryawan> {
 
 export async function resetPasswordKaryawan(id: string): Promise<HasilAksiKaryawan> {
   return aksiAdmin("reset password", () => resetPassword(id));
+}
+
+// Notifikasi uji (Langkah 15b): pengirim yang sama dengan jadwal, tidak dicatat di notifikasi_terkirim.
+export async function kirimNotifikasiUjiKaryawan(id: string): Promise<HasilAksiKaryawan> {
+  return aksiAdmin("kirim notifikasi uji", async () => {
+    const idValid = skemaIdProfil.safeParse(id);
+    if (!idValid.success) return gagal(PESAN.tidakDitemukan);
+    return kirimNotifikasiUji(idValid.data);
+  });
 }

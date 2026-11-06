@@ -3,8 +3,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import {
   BERANDA,
+  PARAM_TUJUAN,
   PATH_GANTI_PASSWORD,
   PATH_LOGIN,
+  pathTujuanAman,
   type HasilCekSesi,
 } from "@/lib/auth/konstanta";
 
@@ -40,11 +42,16 @@ export async function perbaruiSesi(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const diHalamanLogin = path === PATH_LOGIN;
 
-  const alihkan = (tujuan: string, alasan?: string) => {
+  // Ke /login: bawa halaman yang diminta (GET) agar setelah login kembali ke sana.
+  const kembali =
+    request.method === "GET" ? pathTujuanAman(path + request.nextUrl.search) : null;
+
+  const alihkan = (tujuan: string, alasan?: string, tujuanSetelahLogin?: string | null) => {
     const url = request.nextUrl.clone();
     url.pathname = tujuan;
     url.search = "";
     if (alasan) url.searchParams.set("alasan", alasan);
+    if (tujuanSetelahLogin) url.searchParams.set(PARAM_TUJUAN, tujuanSetelahLogin);
     const redirect = NextResponse.redirect(url);
     // Bawa cookie hasil refresh/sign-out agar tidak hilang saat redirect.
     response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
@@ -64,7 +71,7 @@ export async function perbaruiSesi(request: NextRequest) {
   }
 
   if (!userId) {
-    return diHalamanLogin ? response : alihkan(PATH_LOGIN);
+    return diHalamanLogin ? response : alihkan(PATH_LOGIN, undefined, kembali);
   }
 
   const { data: sesi, error } = await supabase.rpc("cek_sesi").single<HasilCekSesi>();
@@ -79,7 +86,7 @@ export async function perbaruiSesi(request: NextRequest) {
 
   if (!sesi || !sesi.valid || !sesi.role) {
     await supabase.auth.signOut({ scope: "local" });
-    return diHalamanLogin ? response : alihkan(PATH_LOGIN, sesi?.alasan ?? "tidak_ada");
+    return diHalamanLogin ? response : alihkan(PATH_LOGIN, sesi?.alasan ?? "tidak_ada", kembali);
   }
 
   const beranda = BERANDA[sesi.role];

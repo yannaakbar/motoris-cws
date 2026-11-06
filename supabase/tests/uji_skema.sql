@@ -3162,4 +3162,197 @@ select pg_temp.cek(pg_temp.status27('2030-03-20') = '0/0/', 'Tanggal tanpa bon: 
 rollback;
 set uji.hari_ini = '2026-11-06';
 
+-- 28. Notifikasi Web Push (0028, keputusan No. 31 & 35)
+-- Data seperti bagian 26 (periode 2–27 Nov 2026 aktif, HK target 20, hari ini 4 Nov): A rekap 2–4, Dede rekap 2 & 4,
+-- C rekap 2 & 3 (belum hari ini), D punya target tanpa bon. Semua di-rollback.
+-- Helper bagian 26 didefinisikan ulang (di runner satu-blok, pembuatannya ikut ter-rollback).
+create or replace function pg_temp.mot26(p_n int) returns uuid language sql immutable as $$
+  select ('00000000-0000-0000-0000-000000000' || (300 + p_n))::uuid;
+$$;
+create or replace function pg_temp.ach26(p_n int, p_kpi text) returns text language sql stable as $$
+  select format('%s/%s/%s/%s/%s/%s/%s/%s/%s', target, realisasi, realisasi_resmi, coalesce(persen::text, 'null'), kekurangan,
+                coalesce(kebutuhan_per_hari::text, 'null'), hari_berjalan, sisa_hk, badge)
+  from public.achievement_periode('11111111-0000-0000-0000-000000000005', pg_temp.mot26(p_n))
+  where kpi::text = p_kpi;
+$$;
+create or replace function pg_temp.pen28(p_jenis text, p_tanggal date default '2026-11-04') returns text language plpgsql as $$
+declare v text;
+begin
+  execute format('select coalesce(string_agg(nama, '','' order by nama), '''') from public.%I($1) '
+                 'where karyawan_id in (select pg_temp.mot26(n) from generate_series(1, 4) n)', '_penerima_' || p_jenis)
+  into v using p_tanggal;
+  return v;
+end $$;
+create or replace function pg_temp.kpi28(p_tanggal date default '2026-11-04') returns text language sql as $$
+  select coalesce(string_agg(nama, ',' order by nama), '') from public._ringkasan_kpi_notifikasi(p_tanggal)
+  where karyawan_id in (select pg_temp.mot26(n) from generate_series(1, 4) n);
+$$;
+-- Daftar KPI kurang menurut achievement_periode (dashboard), pembanding ringkasan notifikasi.
+create or replace function pg_temp.kurang28(p_n int) returns jsonb language sql as $$
+  select coalesce(jsonb_agg(jsonb_build_object('kpi', kpi, 'realisasi', realisasi, 'target', target,
+           'kebutuhan_per_hari', kebutuhan_per_hari, 'persen', persen, 'badge', badge) order by persen, urutan)
+         filter (where (kpi <> 'hk' and badge in ('jauh', 'hampir', 'waktu_habis')) or (kpi = 'hk' and badge = 'waktu_habis')), '[]'::jsonb)
+  from public.achievement_periode('11111111-0000-0000-0000-000000000005', pg_temp.mot26(p_n));
+$$;
+
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+set local uji.hari_ini = '2026-11-04';
+insert into auth.users (id, email, raw_app_meta_data) values
+ (pg_temp.mot26(1), 'a26@cws.test',   '{"role":"motoris","nama":"Motoris A","id_karyawan":"KRY301"}'),
+ (pg_temp.mot26(2), 'dede@cws.test',  '{"role":"motoris","nama":"Dede","id_karyawan":"KRY302"}'),
+ (pg_temp.mot26(3), 'c26@cws.test',   '{"role":"motoris","nama":"Motoris C","id_karyawan":"KRY303"}'),
+ (pg_temp.mot26(4), 'd28@cws.test',   '{"role":"motoris","nama":"Motoris D","id_karyawan":"KRY304"}');
+update periode_kpi set status = 'nonaktif' where status = 'aktif';
+update periode_kpi set status = 'aktif', tgl_selesai = '2026-11-27', hk_target = 20 where id = '11111111-0000-0000-0000-000000000005';
+insert into target_kpi (periode_id, karyawan_id, ec_p1, ec_p2, ec_gdp, omset, call, kopi, hk)
+select '11111111-0000-0000-0000-000000000005', pg_temp.mot26(n), 20, 10, 12, 60, 40, 10, 20 from generate_series(1, 4) n;
+select public.generate_bon_awal(d::date,
+  (select jsonb_agg(jsonb_build_object('produk_id', id, 'qty', 40)) from produk where kode in ('DSP', 'KOP')),
+  array[pg_temp.mot26(1), pg_temp.mot26(2), pg_temp.mot26(3)])
+from unnest(array['2026-11-02', '2026-11-03', '2026-11-04']) d;
+select public._simpan_rekap(pg_temp.mot26(1), d::date, pg_temp.data_rekap(30, 15, 8, 'DSP:5:10,KOP:1:2')) from unnest(array['2026-11-02', '2026-11-03', '2026-11-04']) d;
+select public._simpan_rekap(pg_temp.mot26(2), d::date, pg_temp.data_rekap(30, 15, 8, 'DSP:5:10,KOP:1:2')) from unnest(array['2026-11-02', '2026-11-04']) d;
+select public._simpan_rekap(pg_temp.mot26(3), d::date, pg_temp.data_rekap(30, 15, 8, 'DSP:4:10,KOP:1:2')) from unnest(array['2026-11-02', '2026-11-03']) d;
+
+-- 28a. Refactor achievement: pembungkus = fungsi internal; contoh Dede (No. 35) tetap.
+select pg_temp.cek(
+  (select md5(string_agg(x::text, ',' order by x.karyawan_id, x.urutan)) from public.achievement_periode('11111111-0000-0000-0000-000000000005') x)
+  = (select md5(string_agg(x::text, ',' order by x.karyawan_id, x.urutan)) from public._achievement_periode('11111111-0000-0000-0000-000000000005', null, '2026-11-04') x),
+  'achievement_periode = _achievement_periode(hari ini)');
+select pg_temp.cek(pg_temp.ach26(2, 'ec_gdp') = '12/3/5/25/9/14/3/17/jauh', 'Dede setelah refactor: rata berjalan 3, resmi 5, butuh 14');
+
+-- 28b. Bon siap: hanya yang punya bon (bon awal + penambahan > 0) hari itu; klaim anti-dobel.
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris A,Motoris C', 'Bon siap: A, Dede, C; D tanpa bon tidak menerima');
+savepoint s28;
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values (pg_temp.mot26(4), pg_temp.pid('DSP'), '2026-11-04', 'bon_awal', 0);
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris A,Motoris C', 'Bon awal qty 0 saja → tidak menerima');
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values (pg_temp.mot26(4), pg_temp.pid('DSP'), '2026-11-04', 'penambahan', 5);
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris A,Motoris C,Motoris D', 'Penambahan saja (tanpa bon awal) → menerima');
+rollback to s28;
+select pg_temp.cek(public._catat_terkirim(pg_temp.mot26(1), 'bon_siap', '2026-11-04'), 'Klaim pertama berhasil');
+select pg_temp.cek(not public._catat_terkirim(pg_temp.mot26(1), 'bon_siap', '2026-11-04'), 'Klaim kedua ditolak (tidak dobel)');
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris C', 'Setelah tercatat: A tidak menerima bon siap lagi');
+select pg_temp.cek(pg_temp.kpi28() = 'Dede,Motoris A,Motoris C', 'Klaim bon_siap tidak memengaruhi jenis lain');
+select public._batal_terkirim(pg_temp.mot26(1), 'bon_siap', '2026-11-04');
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris A,Motoris C', 'Klaim dilepas (semua perangkat gagal) → A menerima lagi');
+update profiles set notifikasi_aktif = false where id = pg_temp.mot26(3);
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris A' and pg_temp.pen28('pengingat_rekap') = '' and pg_temp.kpi28() = 'Dede,Motoris A',
+  'notifikasi_aktif false → C tidak menerima jenis apa pun');
+update profiles set notifikasi_aktif = true where id = pg_temp.mot26(3);
+update profiles set status = 'nonaktif' where id = pg_temp.mot26(1);
+select pg_temp.cek(pg_temp.pen28('bon_siap') = 'Dede,Motoris C', 'Motoris nonaktif tidak menerima');
+update profiles set status = 'aktif' where id = pg_temp.mot26(1);
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values (pg_temp.mot26(1), pg_temp.pid('DSP'), '2026-11-07', 'bon_awal', 10);
+select pg_temp.cek(pg_temp.pen28('bon_siap', '2026-11-07') = '' and pg_temp.pen28('pengingat_rekap', '2026-11-07') = ''
+               and pg_temp.kpi28('2026-11-07') = '', 'Sabtu: tidak ada penerima walau ada bon');
+rollback to s28;
+
+-- 28c. Pengingat rekap: punya bon, belum rekap, setoran rokok belum dicetak (kunci_rekap.terkunci).
+select pg_temp.cek(pg_temp.pen28('pengingat_rekap') = 'Motoris C', 'Pengingat: hanya C (A & Dede sudah rekap, D tanpa bon)');
+update rekap_harian set dihapus_pada = now() where karyawan_id = pg_temp.mot26(1) and tanggal = '2026-11-04';
+select pg_temp.cek(pg_temp.pen28('pengingat_rekap') = 'Motoris A,Motoris C', 'Rekap terhapus = belum rekap');
+rollback to s28;
+insert into kunci_rekap (tanggal) values ('2026-11-04');
+select pg_temp.cek(pg_temp.pen28('pengingat_rekap') = '', 'Setoran rokok sudah dicetak (terkunci) → tidak ada pengingat');
+update kunci_rekap set terkunci = false, dibuka_pada = now(), alasan_buka = 'Uji 28' where tanggal = '2026-11-04';
+select pg_temp.cek(pg_temp.pen28('pengingat_rekap') = 'Motoris C', 'Kunci dibuka admin (baris tetap ada) → C menerima pengingat lagi');
+select public._catat_terkirim(pg_temp.mot26(3), 'pengingat_rekap', '2026-11-04');
+select pg_temp.cek(pg_temp.pen28('pengingat_rekap') = '', 'Sudah dikirimi pengingat → tidak dobel');
+rollback to s28;
+
+-- 28d. Ringkasan KPI: periode aktif, hari kerja, hanya yang punya bon hari itu; angka = achievement dashboard.
+select pg_temp.cek(pg_temp.kpi28() = 'Dede,Motoris A,Motoris C', 'Info KPI: A, Dede, C; D (target tanpa bon) tidak menerima');
+select pg_temp.cek((select (r.hari_ke, r.hk_target, r.bulan, r.tahun) = (3, 20, 11::smallint, 2026::smallint)
+                    from public._ringkasan_kpi_notifikasi('2026-11-04') r where r.karyawan_id = pg_temp.mot26(2)),
+  'Dede sudah rekap hari ini: hari ke-3 (= hari berjalan) dari 20, KPI November 2026');
+select pg_temp.cek((select r.hari_ke from public._ringkasan_kpi_notifikasi('2026-11-04') r where r.karyawan_id = pg_temp.mot26(3)) = 3
+               and split_part(pg_temp.ach26(3, 'hk'), '/', 7) = '2',
+  'C belum rekap hari ini: hari berjalan 2 → hari ke-3');
+select pg_temp.cek((select count(*) = 3 and bool_and(r.kurang = pg_temp.kurang28(n)) from generate_series(1, 3) n
+                    join public._ringkasan_kpi_notifikasi('2026-11-04') r on r.karyawan_id = pg_temp.mot26(n)),
+  'Daftar KPI kurang = achievement_periode (dashboard) untuk A, Dede, C');
+select pg_temp.cek((select e @> '{"kpi":"ec_gdp","realisasi":3,"target":12,"kebutuhan_per_hari":14}'
+                    from public._ringkasan_kpi_notifikasi('2026-11-04') r, jsonb_array_elements(r.kurang) e
+                    where r.karyawan_id = pg_temp.mot26(2) and e ->> 'kpi' = 'ec_gdp'),
+  'Contoh Dede (No. 35): EC GDP 3/12, butuh 14/hari');
+select pg_temp.cek(exists (select 1 from public._ringkasan_kpi_notifikasi('2026-11-04') r, jsonb_array_elements(r.kurang) e
+                           where r.karyawan_id = pg_temp.mot26(2) and e ->> 'kpi' = 'hk' and e ->> 'badge' = 'waktu_habis')
+               and not exists (select 1 from public._ringkasan_kpi_notifikasi('2026-11-04') r, jsonb_array_elements(r.kurang) e
+                               where r.karyawan_id = pg_temp.mot26(1) and e ->> 'kpi' = 'hk'),
+  'KPI HK hanya muncul bila waktu_habis (Dede ya, A tidak)');
+select pg_temp.cek((select bool_and(r.jumlah_aman = (select count(*) from public.achievement_periode('11111111-0000-0000-0000-000000000005', pg_temp.mot26(n))
+                                                     where kpi <> 'hk' and badge in ('tercapai', 'over')))
+                    from generate_series(1, 3) n join public._ringkasan_kpi_notifikasi('2026-11-04') r on r.karyawan_id = pg_temp.mot26(n)),
+  'Jumlah KPI aman = KPI selain HK yang tercapai/over');
+savepoint s28;
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values (pg_temp.mot26(4), pg_temp.pid('DSP'), '2026-11-04', 'penambahan', 5);
+select pg_temp.cek(pg_temp.kpi28() = 'Dede,Motoris A,Motoris C,Motoris D', 'D mendapat penambahan → menerima info KPI');
+rollback to s28;
+select public._catat_terkirim(pg_temp.mot26(2), 'info_kpi', '2026-11-04');
+select pg_temp.cek(pg_temp.kpi28() = 'Motoris A,Motoris C', 'Dede sudah dikirimi info KPI → tidak dobel');
+rollback to s28;
+insert into stok_mutasi (karyawan_id, produk_id, tanggal, jenis, qty) values (pg_temp.mot26(1), pg_temp.pid('DSP'), '2026-10-30', 'bon_awal', 10);
+select pg_temp.cek(pg_temp.pen28('bon_siap', '2026-10-30') = 'Motoris A' and pg_temp.kpi28('2026-10-30') = '',
+  'Di luar periode aktif (30 Okt): bon siap ya, info KPI kosong');
+update periode_kpi set status = 'nonaktif' where id = '11111111-0000-0000-0000-000000000005';
+select pg_temp.cek(pg_temp.kpi28() = '', 'Periode tidak aktif → info KPI kosong');
+rollback to s28;
+
+-- 28e. Hak akses: fungsi internal hanya service_role; langganan hanya milik sendiri.
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000302';
+select pg_temp.harus_gagal($$select * from public._penerima_bon_siap('2026-11-04')$$, '%permission denied%', 'Motoris tidak bisa memanggil _penerima_bon_siap');
+select pg_temp.harus_gagal($$select * from public._penerima_pengingat_rekap('2026-11-04')$$, '%permission denied%', 'Motoris tidak bisa memanggil _penerima_pengingat_rekap');
+select pg_temp.harus_gagal($$select * from public._ringkasan_kpi_notifikasi('2026-11-04')$$, '%permission denied%', 'Motoris tidak bisa memanggil _ringkasan_kpi_notifikasi');
+select pg_temp.harus_gagal($$select public._catat_terkirim(auth.uid(), 'bon_siap', '2026-11-04')$$, '%permission denied%', 'Motoris tidak bisa memanggil _catat_terkirim');
+select pg_temp.harus_gagal($$select public._batal_terkirim(auth.uid(), 'bon_siap', '2026-11-04')$$, '%permission denied%', 'Motoris tidak bisa memanggil _batal_terkirim');
+select pg_temp.harus_gagal($$select * from public._calon_penerima_notifikasi('2026-11-04', 'bon_siap')$$, '%permission denied%', 'Motoris tidak bisa memanggil _calon_penerima_notifikasi');
+select pg_temp.harus_gagal($$select * from public._achievement_periode('11111111-0000-0000-0000-000000000005', null, null)$$, '%permission denied%', 'Motoris tidak bisa memanggil _achievement_periode');
+select pg_temp.cek((select count(*) from public.achievement_periode('11111111-0000-0000-0000-000000000005')) = 7, 'Motoris: achievement_periode hanya miliknya (7 KPI)');
+
+select public.simpan_langganan('https://push.contoh.test/dede', 'kunci-p256dh', 'kunci-auth', 'Uji');
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000301';
+select public.simpan_langganan('https://push.contoh.test/a', 'kunci-p256dh', 'kunci-auth');
+select pg_temp.cek((select count(*) from push_langganan) = 1 and (select endpoint from push_langganan) = 'https://push.contoh.test/a',
+  'Motoris A hanya melihat langganan miliknya');
+delete from push_langganan where endpoint = 'https://push.contoh.test/dede';
+select pg_temp.harus_gagal($$insert into push_langganan (karyawan_id, endpoint, p256dh, auth) values ('00000000-0000-0000-0000-000000000302', 'https://push.contoh.test/x', 'p', 'a')$$,
+  '%row-level security%', 'Motoris tidak bisa menambah langganan atas nama motoris lain');
+select pg_temp.harus_gagal($$select public.simpan_langganan('http://push.contoh.test/a', 'p', 'a')$$, '%tidak valid%', 'Endpoint bukan https ditolak');
+update profiles set notifikasi_aktif = false where id = '00000000-0000-0000-0000-000000000302';
+select pg_temp.cek((select count(*) from notifikasi_terkirim) = 0, 'Motoris tidak bisa melihat notifikasi_terkirim');
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000302';
+select pg_temp.cek((select count(*) from push_langganan) = 1, 'Langganan Dede tidak terhapus oleh motoris A');
+select pg_temp.cek((select notifikasi_aktif from profiles where id = auth.uid()), 'Motoris lain tidak bisa mengubah notifikasi_aktif Dede');
+update profiles set notifikasi_aktif = false where id = auth.uid();
+select pg_temp.cek((select notifikasi_aktif from profiles where id = auth.uid()), 'Motoris tidak bisa update kolom profiles langsung');
+select public.atur_notifikasi(false);
+select pg_temp.cek(not (select notifikasi_aktif from profiles where id = auth.uid()), 'atur_notifikasi(false) mematikan notifikasi');
+select public.simpan_langganan('https://push.contoh.test/dede', 'kunci-baru', 'auth-baru');
+select pg_temp.cek((select notifikasi_aktif from profiles where id = auth.uid()) and (select count(*) from push_langganan) = 1,
+  'simpan_langganan: upsert endpoint yang sama + notifikasi aktif');
+-- HP dipakai bergantian: endpoint Dede disimpan oleh A → pindah ke A.
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000301';
+select public.simpan_langganan('https://push.contoh.test/dede', 'kunci-a', 'auth-a');
+select pg_temp.cek((select count(*) from push_langganan) = 2, 'Endpoint yang sama pindah ke motoris yang login');
+select public.hapus_langganan('https://push.contoh.test/dede');
+select pg_temp.cek((select count(*) from push_langganan) = 1 and not (select notifikasi_aktif from profiles where id = auth.uid()),
+  'hapus_langganan: hapus perangkat ini + notifikasi mati');
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000302';
+select pg_temp.cek((select count(*) from push_langganan) = 0, 'Dede tidak lagi punya langganan di endpoint yang dipindah');
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select pg_temp.harus_gagal($$select public.atur_notifikasi(true)$$, '%Akses ditolak%', 'Admin tidak bisa memakai atur_notifikasi');
+select pg_temp.cek((select count(*) from push_langganan where karyawan_id in (pg_temp.mot26(1), pg_temp.mot26(2))) = 1, 'Admin melihat semua langganan');
+reset role;
+select public._catat_terkirim(pg_temp.mot26(2), 'bon_siap', '2026-11-04');
+set local role authenticated;
+select pg_temp.cek((select count(*) from notifikasi_terkirim where karyawan_id = pg_temp.mot26(2)) = 1, 'Admin melihat notifikasi_terkirim');
+set local role service_role;
+select pg_temp.cek(public._catat_terkirim(pg_temp.mot26(1), 'info_kpi', '2026-11-04')
+               and (select count(*) from public._penerima_bon_siap('2026-11-04')) >= 0,
+  'service_role bisa memanggil fungsi internal');
+reset role;
+rollback;
+
 \echo SEMUA UJI LULUS
