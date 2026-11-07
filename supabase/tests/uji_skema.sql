@@ -3505,4 +3505,257 @@ select set_config('app.migrasi', '', true);
 select pg_temp.harus_gagal($$delete from outlet where kode_outlet = 'D29-0001'$$, '%nonaktifkan saja%', 'Superuser tanpa pintas tetap tidak bisa hapus');
 rollback;
 
+-- 30. Cek outlet (0030, PRD 4.15, keputusan No. 37)
+-- Admin = a1, motoris = b1. Semua di-rollback. Helper didefinisikan ulang (runner satu-blok).
+create or replace function pg_temp.cek(kondisi boolean, nama text) returns void language plpgsql as $$
+begin
+  if not coalesce(kondisi, false) then raise exception 'GAGAL: %', nama; end if;
+  raise notice 'OK  %', nama;
+end $$;
+create or replace function pg_temp.harus_gagal(p_sql text, p_pola text, p_nama text) returns void language plpgsql as $$
+declare v_pesan text; v_kode text;
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    get stacked diagnostics v_pesan = message_text, v_kode = returned_sqlstate;
+  end;
+  if v_pesan is null then raise exception 'GAGAL: % (diterima)', p_nama; end if;
+  if v_pesan not like p_pola then raise exception 'GAGAL: % — pesan: % (%)', p_nama, v_pesan, v_kode; end if;
+  raise notice 'OK  %', p_nama;
+end $$;
+-- uji.oN = id outlet ke-N, uji.cX = id daftar cek X, i30(X, N) = item outlet N di daftar X, f30(N, h) = path foto.
+create or replace function pg_temp.o30(n int) returns uuid language sql stable as $$ select current_setting('uji.o' || n)::uuid $$;
+create or replace function pg_temp.c30(k text) returns uuid language sql stable as $$ select current_setting('uji.c' || k)::uuid $$;
+create or replace function pg_temp.i30(k text, n int) returns uuid language sql stable as $$
+  select id from public.cek_outlet_item where cek_outlet_id = pg_temp.c30(k) and outlet_id = pg_temp.o30(n) $$;
+create or replace function pg_temp.f30(n int, h text) returns text language sql stable as $$
+  select 'outlet/' || pg_temp.o30(n) || '/' || h || '0000000-0000-4000-8000-000000000000.jpg' $$;
+
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+set local role authenticated;
+
+-- Data: o1–o3 aktif bertitik, o4 tanpa titik, o5 nonaktif
+select set_config('uji.o1', public.simpan_outlet(null, '{"nama_outlet":"Cek Satu","kode_outlet":"C30-1","lat":"-6.970","lng":"108.480"}')::text, true);
+select set_config('uji.o2', public.simpan_outlet(null, '{"nama_outlet":"Cek Dua","kode_outlet":"C30-2","lat":"-6.975","lng":"108.485"}')::text, true);
+select set_config('uji.o3', public.simpan_outlet(null, '{"nama_outlet":"Cek Tiga","kode_outlet":"C30-3","lat":"-6.980","lng":"108.490"}')::text, true);
+select set_config('uji.o4', public.simpan_outlet(null, '{"nama_outlet":"Cek Tanpa Titik","kode_outlet":"C30-4"}')::text, true);
+select set_config('uji.o5', public.simpan_outlet(null, '{"nama_outlet":"Cek Nonaktif","kode_outlet":"C30-5","lat":"-6.98","lng":"108.49"}')::text, true);
+select public.nonaktifkan_outlet(pg_temp.o30(5), 'Tutup');
+
+-- 30a. Buat daftar
+select pg_temp.harus_gagal(format($$select public.buat_cek_outlet('A', '2026-11-09', array[%L, %L]::uuid[])$$, pg_temp.o30(1), pg_temp.o30(4)),
+  '%tanpa titik GPS: Cek Tanpa Titik%', 'Buat: outlet tanpa koordinat ditolak dengan nama');
+select pg_temp.harus_gagal(format($$select public.buat_cek_outlet('A', '2026-11-09', array[%L, %L]::uuid[])$$, pg_temp.o30(1), pg_temp.o30(5)),
+  '%nonaktif: Cek Nonaktif%', 'Buat: outlet nonaktif ditolak dengan nama');
+select pg_temp.harus_gagal(format($$select public.buat_cek_outlet('A', '2026-11-09', array[%L]::uuid[])$$, gen_random_uuid()),
+  '%1 outlet tidak ditemukan%', 'Buat: outlet tidak ada ditolak');
+select pg_temp.harus_gagal($$select public.buat_cek_outlet('A', '2026-11-09', '{}')$$, '%minimal 1 outlet%', 'Buat: tanpa outlet ditolak');
+select pg_temp.harus_gagal(format($$select public.buat_cek_outlet('  ', '2026-11-09', array[%L]::uuid[])$$, pg_temp.o30(1)),
+  '%Nama daftar cek wajib%', 'Buat: nama kosong ditolak');
+select set_config('uji.cA', public.buat_cek_outlet(' Daftar A ', '2026-11-09',
+  array[pg_temp.o30(2), pg_temp.o30(1), pg_temp.o30(2), null])::text, true);
+select pg_temp.cek((select nama = 'Daftar A' and status = 'rencana' and dibuat_oleh = '00000000-0000-0000-0000-0000000000a1'
+                    from cek_outlet where id = pg_temp.c30('A')), 'Buat: nama di-trim, status rencana, dibuat_oleh admin');
+select pg_temp.cek((select array_agg(outlet_id order by urutan) = array[pg_temp.o30(2), pg_temp.o30(1)]
+                      and array_agg(urutan order by urutan) = array[1, 2]
+                    from cek_outlet_item where cek_outlet_id = pg_temp.c30('A')), 'Buat: duplikat & null dibuang, urutan sesuai array');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'cek_outlet' and record_id = pg_temp.c30('A')::text) = 1
+               and (select count(*) from audit_log where tabel = 'cek_outlet_item' and aksi = 'INSERT'
+                    and data_baru ->> 'cek_outlet_id' = pg_temp.c30('A')::text) = 2, 'Audit buat daftar & item');
+
+-- Batas 100 (outlet dummy dibuat langsung)
+reset role;
+insert into outlet (nama_outlet, kode_outlet, lat, lng)
+select 'Dummy30 ' || lpad(n::text, 3, '0'), 'D30-' || n, -7 + n * 0.0001, 108.5 from generate_series(1, 101) n;
+set local role authenticated;
+select pg_temp.harus_gagal($$select public.buat_cek_outlet('Besar', '2026-11-09',
+  (select array_agg(id) from outlet where kode_outlet like 'D30-%'))$$, '%Maksimal 100 outlet%dipilih 101%', 'Buat: 101 outlet ditolak');
+select set_config('uji.cB', public.buat_cek_outlet('Daftar B', '2026-11-10',
+  (select array_agg(id order by nama_outlet) from outlet where kode_outlet like 'D30-%' and nama_outlet <= 'Dummy30 099'))::text, true);
+select pg_temp.cek((select count(*) from cek_outlet_item where cek_outlet_id = pg_temp.c30('B')) = 99, 'Buat: 99 outlet diterima');
+
+-- 30b. Tambah & hapus outlet
+select pg_temp.cek(public.tambah_outlet_cek(pg_temp.c30('B'), array[pg_temp.o30(1)]) = 1, 'Tambah: 1 outlet (total 100)');
+select pg_temp.harus_gagal(format($$select public.tambah_outlet_cek(%L, array[%L]::uuid[])$$, pg_temp.c30('B'), pg_temp.o30(2)),
+  '%Maksimal 100 outlet%sudah 100, ditambah 1%', 'Tambah: melewati 100 ditolak');
+select pg_temp.cek(public.tambah_outlet_cek(pg_temp.c30('B'), array[pg_temp.o30(1)]) = 0, 'Tambah: outlet yang sudah ada dilewati');
+select pg_temp.harus_gagal(format($$select public.tambah_outlet_cek(%L, array[%L]::uuid[])$$, pg_temp.c30('A'), pg_temp.o30(4)),
+  '%tanpa titik GPS%', 'Tambah: outlet tanpa koordinat ditolak');
+select pg_temp.cek(public.tambah_outlet_cek(pg_temp.c30('A'), array[pg_temp.o30(3), pg_temp.o30(2)]) = 1, 'Tambah: hanya outlet baru dihitung');
+select pg_temp.cek((select urutan from cek_outlet_item where id = pg_temp.i30('A', 3)) = 3, 'Tambah: urutan di akhir');
+
+-- 30c. Urutan
+select pg_temp.harus_gagal(format($$select public.simpan_urutan_cek(%L, array[%L, %L]::uuid[])$$, pg_temp.c30('A'),
+  pg_temp.i30('A', 1), pg_temp.i30('A', 2)), '%Urutan tidak valid%', 'Urutan: kurang item ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_urutan_cek(%L, array[%L, %L, %L]::uuid[])$$, pg_temp.c30('A'),
+  pg_temp.i30('A', 1), pg_temp.i30('A', 1), pg_temp.i30('A', 2)), '%Urutan tidak valid%', 'Urutan: duplikat ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_urutan_cek(%L, array[%L, %L, %L]::uuid[])$$, pg_temp.c30('A'),
+  pg_temp.i30('A', 1), pg_temp.i30('A', 2), pg_temp.i30('B', 1)), '%Urutan tidak valid%', 'Urutan: item daftar lain ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_urutan_cek(%L, array[%L, %L, %L, %L]::uuid[])$$, pg_temp.c30('A'),
+  pg_temp.i30('A', 1), pg_temp.i30('A', 2), pg_temp.i30('A', 3), gen_random_uuid()), '%Urutan tidak valid%', 'Urutan: kelebihan item ditolak');
+select set_config('uji.audit_urut', (select count(*) from audit_log where tabel = 'cek_outlet_item')::text, true);
+select public.simpan_urutan_cek(pg_temp.c30('A'), array[pg_temp.i30('A', 1), pg_temp.i30('A', 3), pg_temp.i30('A', 2)]);
+select pg_temp.cek((select array_agg(outlet_id order by urutan) = array[pg_temp.o30(1), pg_temp.o30(3), pg_temp.o30(2)]
+                    from cek_outlet_item where cek_outlet_id = pg_temp.c30('A')), 'Urutan: valid tersimpan');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'cek_outlet_item') = current_setting('uji.audit_urut')::bigint,
+  'Urutan: susun ulang tidak menambah audit');
+
+-- 30d. Catat hasil
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'belum', null, null, null, null, null, null)$$, pg_temp.i30('A', 1)),
+  '%Pilih status%', 'Catat: status belum ditolak untuk cek pertama');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'sudah_dicek', null, %L, null, null, null, null)$$,
+  pg_temp.i30('A', 1), pg_temp.f30(2, 'a')), '%berpola%', 'Catat: foto folder outlet lain ditolak');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'sudah_dicek', null, null, -6.9, null, null, null)$$, pg_temp.i30('A', 1)),
+  '%berpasangan%', 'Catat: lat tanpa lng ditolak');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'sudah_dicek', repeat('x', 501), null, null, null, null, null)$$, pg_temp.i30('A', 1)),
+  '%maksimal 500%', 'Catat: catatan > 500 ditolak');
+-- Foto utama outlet o1 sebelumnya (dari halaman outlet)
+select public.simpan_foto_outlet(pg_temp.o30(1), pg_temp.f30(1, '0'));
+select pg_temp.cek((select (h -> 'foto_lama') = to_jsonb(array[pg_temp.f30(1, '0')]) and (h ->> 'foto_utama')::boolean
+                    from public.catat_hasil_cek(pg_temp.i30('A', 1), 'sudah_dicek', ' Rak penuh ', pg_temp.f30(1, 'a'),
+                                                -6.9701, 108.4801, 12, 'abaikan') h),
+  'Catat: foto lama outlet dikembalikan, foto_utama true');
+select pg_temp.cek((select status = 'sudah_dicek' and catatan_temuan = 'Rak penuh' and foto_path = pg_temp.f30(1, 'a')
+                      and dicek_oleh = '00000000-0000-0000-0000-0000000000a1' and dicek_pada is not null
+                      and akurasi_gps_m = 12 and keterangan_gps is null
+                    from cek_outlet_item where id = pg_temp.i30('A', 1)), 'Catat: hasil, dicek_oleh, dicek_pada, GPS tersimpan');
+select pg_temp.cek((select status from cek_outlet where id = pg_temp.c30('A')) = 'berjalan', 'Catat: status daftar rencana → berjalan');
+select pg_temp.cek((select foto_path from outlet where id = pg_temp.o30(1)) = pg_temp.f30(1, 'a'), 'Catat: foto cek jadi foto utama outlet');
+select pg_temp.cek(not public.foto_masih_dipakai(pg_temp.f30(1, '0')), 'foto_masih_dipakai: foto lama tak dirujuk → false');
+select pg_temp.cek(public.foto_masih_dipakai(pg_temp.f30(1, 'a')), 'foto_masih_dipakai: foto utama → true');
+-- Tanpa GPS: keterangan disimpan
+select public.catat_hasil_cek(pg_temp.i30('A', 3), 'tutup', null, null, null, null, 5, ' Izin lokasi ditolak ');
+select pg_temp.cek((select lat is null and akurasi_gps_m is null and keterangan_gps = 'Izin lokasi ditolak'
+                    from cek_outlet_item where id = pg_temp.i30('A', 3)), 'Catat: tanpa GPS + keterangan');
+select pg_temp.cek((select (d -> 'item' -> 0 ->> 'jarak_m')::int between 10 and 20 and d -> 'item' -> 1 ->> 'jarak_m' is null
+                       and d -> 'item' -> 0 -> 'outlet' ->> 'nama_outlet' = 'Cek Satu'
+                    from public.detail_cek_outlet(pg_temp.c30('A')) d), 'detail_cek_outlet: urutan, jarak_m, data outlet');
+select pg_temp.cek((select (e ->> 'total')::int = 3 and (e ->> 'dikunjungi')::int = 2 and (e ->> 'sudah_dicek')::int = 1
+                       and (e ->> 'tutup')::int = 1 and (e ->> 'tidak_ditemukan')::int = 0
+                    from jsonb_array_elements(public.daftar_cek_outlet()) e where e ->> 'id' = pg_temp.c30('A')::text),
+  'daftar_cek_outlet: progres & rincian status');
+select pg_temp.cek(jsonb_array_length(public.daftar_cek_outlet('selesai')) = 0, 'daftar_cek_outlet: filter status');
+
+-- Foto lama yang masih dirujuk riwayat tidak boleh dihapus: o1 difoto ulang di daftar B
+select pg_temp.cek((select (h -> 'foto_lama') = to_jsonb(array[pg_temp.f30(1, 'a')])
+                    from public.catat_hasil_cek(pg_temp.i30('B', 1), 'sudah_dicek', null, pg_temp.f30(1, 'b'), null, null, null, null) h),
+  'Cek B: foto utama lama (foto riwayat A) dikembalikan sebagai kandidat');
+select pg_temp.cek(public.foto_masih_dipakai(pg_temp.f30(1, 'a')), 'Foto riwayat A masih dirujuk → foto_masih_dipakai true');
+-- Ganti foto lewat halaman outlet: foto B tetap dirujuk riwayat B
+select pg_temp.cek(public.simpan_foto_outlet(pg_temp.o30(1), pg_temp.f30(1, 'c')) = pg_temp.f30(1, 'b')
+               and public.foto_masih_dipakai(pg_temp.f30(1, 'b')), 'Ganti foto outlet: foto riwayat B tetap dipakai');
+select public.simpan_foto_outlet(pg_temp.o30(1), pg_temp.f30(1, 'b'));
+select pg_temp.cek(not public.foto_masih_dipakai(pg_temp.f30(1, 'c')), 'Foto halaman outlet yang diganti → tidak dipakai');
+
+-- 30e. Koreksi
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'tidak_ditemukan', null, null, null, null, null, null)$$, pg_temp.i30('A', 1)),
+  '%Alasan koreksi wajib%', 'Koreksi tanpa alasan ditolak');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'tidak_ditemukan', null, null, null, null, null, null, '  ')$$, pg_temp.i30('A', 1)),
+  '%Alasan koreksi wajib%', 'Koreksi alasan kosong ditolak');
+-- Koreksi A dengan foto baru: foto utama outlet (foto B, lebih baru) TIDAK ditimpa
+select pg_temp.cek((select (h -> 'foto_lama') = to_jsonb(array[pg_temp.f30(1, 'a')]) and not (h ->> 'foto_utama')::boolean
+                    from public.catat_hasil_cek(pg_temp.i30('A', 1), 'sudah_dicek', 'Rak penuh', pg_temp.f30(1, 'd'),
+                                                -6.9701, 108.4801, 8, null, 'Foto salah') h),
+  'Koreksi A + foto baru: hanya foto item lama dikembalikan, foto_utama false');
+select pg_temp.cek((select foto_path from outlet where id = pg_temp.o30(1)) = pg_temp.f30(1, 'b'),
+  'Koreksi daftar lama tidak menimpa foto utama dari daftar B');
+select pg_temp.cek((select foto_path from cek_outlet_item where id = pg_temp.i30('A', 1)) = pg_temp.f30(1, 'd'), 'Koreksi: foto item diganti');
+select pg_temp.cek((select alasan = 'Foto salah' and data_lama ->> 'foto_path' = pg_temp.f30(1, 'a')
+                    from audit_log where tabel = 'cek_outlet_item' and record_id = pg_temp.i30('A', 1)::text order by id desc limit 1),
+  'Koreksi tercatat di audit dengan alasan & nilai lama');
+-- Koreksi B (foto utama = foto item B) dengan foto baru → jadi foto utama
+select pg_temp.cek((select (h ->> 'foto_utama')::boolean and (h -> 'foto_lama') @> to_jsonb(array[pg_temp.f30(1, 'b')])
+                    from public.catat_hasil_cek(pg_temp.i30('B', 1), 'sudah_dicek', null, pg_temp.f30(1, 'e'), null, null, null, null, 'Ulang') h),
+  'Koreksi B: foto utama = foto item lama → foto_utama true');
+select pg_temp.cek((select foto_path from outlet where id = pg_temp.o30(1)) = pg_temp.f30(1, 'e'),
+  'Koreksi B: foto baru jadi foto utama outlet');
+-- Koreksi tanpa foto baru: foto item dipertahankan
+select public.catat_hasil_cek(pg_temp.i30('A', 1), 'tidak_ditemukan', 'Pindah', null, null, null, null, 'GPS mati', 'Salah status');
+select pg_temp.cek((select status = 'tidak_ditemukan' and foto_path = pg_temp.f30(1, 'd') and keterangan_gps = 'GPS mati'
+                    from cek_outlet_item where id = pg_temp.i30('A', 1)), 'Koreksi tanpa foto: foto item dipertahankan');
+select pg_temp.cek((select jsonb_array_length(r) = 2 and r -> 0 -> 'cek' ->> 'nama' in ('Daftar A', 'Daftar B')
+                    from public.riwayat_cek_outlet(pg_temp.o30(1)) r), 'riwayat_cek_outlet: 2 hasil cek outlet o1');
+
+-- 30b lanjutan: item yang sudah dicek tidak bisa dihapus dari daftar
+select pg_temp.harus_gagal(format($$select public.hapus_item_cek(%L, array[%L]::uuid[])$$, pg_temp.c30('A'), pg_temp.i30('A', 1)),
+  '%sudah dicek tidak bisa dihapus%Cek Satu%', 'Hapus item yang sudah dicek ditolak');
+select public.hapus_item_cek(pg_temp.c30('A'), array[pg_temp.i30('A', 2)]);
+select pg_temp.cek((select array_agg(urutan order by urutan) = array[1, 2] from cek_outlet_item where cek_outlet_id = pg_temp.c30('A')),
+  'Hapus item belum: terhapus, urutan dirapikan');
+
+-- Koreksi ke belum → daftar kembali rencana bila tak ada yang dicek
+select set_config('uji.cC', public.buat_cek_outlet('Daftar C', '2026-11-11', array[pg_temp.o30(2), pg_temp.o30(3)])::text, true);
+select pg_temp.harus_gagal(format($$select public.hapus_item_cek(%L, array[%L, %L]::uuid[])$$, pg_temp.c30('C'),
+  pg_temp.i30('C', 2), pg_temp.i30('C', 3)), '%minimal berisi 1 outlet%', 'Hapus semua item ditolak');
+select public.catat_hasil_cek(pg_temp.i30('C', 2), 'sudah_dicek', null, pg_temp.f30(2, 'f'), null, null, null, null);
+select pg_temp.cek((select status from cek_outlet where id = pg_temp.c30('C')) = 'berjalan', 'Daftar C berjalan');
+select pg_temp.cek((select (h -> 'foto_lama') = to_jsonb(array[pg_temp.f30(2, 'f')])
+                    from public.catat_hasil_cek(pg_temp.i30('C', 2), 'belum', null, null, null, null, null, null, 'Salah tekan') h),
+  'Koreksi ke belum: foto item dikembalikan sebagai kandidat');
+select pg_temp.cek((select status = 'belum' and foto_path is null and dicek_pada is null and dicek_oleh is null
+                    from cek_outlet_item where id = pg_temp.i30('C', 2))
+               and (select status from cek_outlet where id = pg_temp.c30('C')) = 'rencana',
+  'Koreksi ke belum: hasil dikosongkan, daftar kembali rencana');
+select pg_temp.cek(public.foto_masih_dipakai(pg_temp.f30(2, 'f')), 'Foto item yang dikosongkan masih foto utama outlet → dipakai');
+
+-- 30f. Selesai mengunci
+select public.selesaikan_cek(pg_temp.c30('A'));
+select pg_temp.cek((select status from cek_outlet where id = pg_temp.c30('A')) = 'selesai', 'Selesaikan: status selesai');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'tutup', null, null, null, null, null, null, 'x')$$, pg_temp.i30('A', 1)),
+  '%sudah selesai%', 'Selesai: catat/koreksi ditolak');
+select pg_temp.harus_gagal(format($$select public.tambah_outlet_cek(%L, array[%L]::uuid[])$$, pg_temp.c30('A'), pg_temp.o30(2)),
+  '%sudah selesai%', 'Selesai: tambah outlet ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_urutan_cek(%L, array[%L, %L]::uuid[])$$, pg_temp.c30('A'),
+  pg_temp.i30('A', 3), pg_temp.i30('A', 1)), '%sudah selesai%', 'Selesai: ubah urutan ditolak');
+select pg_temp.harus_gagal(format($$select public.ubah_cek_outlet(%L, 'X', '2026-11-12')$$, pg_temp.c30('A')),
+  '%sudah selesai%', 'Selesai: ubah nama ditolak');
+select pg_temp.harus_gagal(format($$select public.selesaikan_cek(%L)$$, pg_temp.c30('A')), '%sudah selesai%', 'Selesaikan dua kali ditolak');
+select public.buka_kembali_cek(pg_temp.c30('A'));
+select pg_temp.cek((select status from cek_outlet where id = pg_temp.c30('A')) = 'berjalan', 'Buka kembali: berjalan (ada yang dicek)');
+select pg_temp.harus_gagal(format($$select public.buka_kembali_cek(%L)$$, pg_temp.c30('A')), '%belum selesai%', 'Buka kembali daftar aktif ditolak');
+select public.ubah_cek_outlet(pg_temp.c30('A'), 'Daftar A2', '2026-11-12');
+select pg_temp.cek((select nama = 'Daftar A2' and tanggal_rencana = '2026-11-12' from cek_outlet where id = pg_temp.c30('A')), 'Ubah nama & tanggal');
+
+-- 30g. Hapus daftar
+select pg_temp.harus_gagal(format($$select public.hapus_cek_outlet(%L)$$, pg_temp.c30('A')),
+  '%sudah punya hasil cek tidak bisa dihapus%', 'Hapus daftar yang sudah ada cek ditolak');
+select public.hapus_cek_outlet(pg_temp.c30('C'));
+select pg_temp.cek(not exists (select 1 from cek_outlet where id = pg_temp.c30('C'))
+               and not exists (select 1 from cek_outlet_item where cek_outlet_id = pg_temp.c30('C')), 'Hapus daftar tanpa hasil cek: terhapus beserta item');
+select pg_temp.cek((select alasan = 'Hapus daftar cek' from audit_log where tabel = 'cek_outlet' and aksi = 'DELETE'
+                    and record_id = pg_temp.c30('C')::text), 'Hapus daftar tercatat di audit');
+
+-- 30h. Tulis langsung ditolak; motoris & anon ditolak
+select pg_temp.harus_gagal(format($$update cek_outlet_item set status = 'tutup', dicek_pada = now() where id = %L$$, pg_temp.i30('A', 3)),
+  '%permission denied%', 'Admin: update langsung cek_outlet_item ditolak');
+select pg_temp.harus_gagal($$insert into cek_outlet (nama, tanggal_rencana) values ('Liar', '2026-11-09')$$,
+  '%permission denied%', 'Admin: insert langsung cek_outlet ditolak');
+select pg_temp.harus_gagal(format($$delete from cek_outlet where id = %L$$, pg_temp.c30('A')), '%permission denied%', 'Admin: delete langsung ditolak');
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek((select count(*) from cek_outlet) = 0 and (select count(*) from cek_outlet_item) = 0, 'Motoris tidak melihat cek outlet');
+select pg_temp.harus_gagal(format($$select public.buat_cek_outlet('X', '2026-11-09', array[%L]::uuid[])$$, pg_temp.o30(1)), '%Akses ditolak%', 'Motoris: buat ditolak');
+select pg_temp.harus_gagal(format($$select public.ubah_cek_outlet(%L, 'X', '2026-11-09')$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: ubah ditolak');
+select pg_temp.harus_gagal(format($$select public.tambah_outlet_cek(%L, '{}')$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: tambah ditolak');
+select pg_temp.harus_gagal(format($$select public.hapus_item_cek(%L, '{}')$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: hapus item ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_urutan_cek(%L, '{}')$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: urutan ditolak');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'tutup', null, null, null, null, null, null)$$, gen_random_uuid()), '%Akses ditolak%', 'Motoris: catat ditolak');
+select pg_temp.harus_gagal(format($$select public.selesaikan_cek(%L)$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: selesaikan ditolak');
+select pg_temp.harus_gagal(format($$select public.buka_kembali_cek(%L)$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: buka kembali ditolak');
+select pg_temp.harus_gagal(format($$select public.hapus_cek_outlet(%L)$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: hapus daftar ditolak');
+select pg_temp.harus_gagal($$select public.foto_masih_dipakai('x')$$, '%Akses ditolak%', 'Motoris: foto_masih_dipakai ditolak');
+select pg_temp.harus_gagal($$select public.daftar_cek_outlet()$$, '%Akses ditolak%', 'Motoris: daftar_cek_outlet ditolak');
+select pg_temp.harus_gagal(format($$select public.detail_cek_outlet(%L)$$, pg_temp.c30('A')), '%Akses ditolak%', 'Motoris: detail_cek_outlet ditolak');
+select pg_temp.harus_gagal(format($$select public.riwayat_cek_outlet(%L)$$, pg_temp.o30(1)), '%Akses ditolak%', 'Motoris: riwayat_cek_outlet ditolak');
+reset role;
+set local role anon;
+select pg_temp.harus_gagal($$select public.daftar_cek_outlet()$$, '%permission denied%', 'Anon: daftar_cek_outlet ditolak');
+select pg_temp.harus_gagal(format($$select public.catat_hasil_cek(%L, 'tutup', null, null, null, null, null, null)$$, gen_random_uuid()),
+  '%permission denied%', 'Anon: catat_hasil_cek ditolak');
+select pg_temp.cek((select count(*) from cek_outlet) = 0, 'Anon: tidak melihat cek_outlet');
+select pg_temp.harus_gagal($$insert into cek_outlet (nama, tanggal_rencana) values ('Liar', '2026-11-09')$$, '%permission denied%', 'Anon: insert cek_outlet ditolak');
+reset role;
+rollback;
+
 \echo SEMUA UJI LULUS

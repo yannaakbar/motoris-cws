@@ -4,12 +4,11 @@ import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, ImageOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { batalkanUnggahFoto, mintaUrlUnggahFoto, simpanFotoOutlet } from "@/app/admin/outlet/actions";
+import { simpanFotoOutlet } from "@/app/admin/outlet/actions";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
-import { kompresFoto, unggahDenganProgres } from "@/lib/foto/kompres";
-import { BATAS_UKURAN_FOTO } from "@/lib/validasi/outlet";
+import { unggahFotoOutlet } from "./unggah-foto";
 
 type Tahap = "diam" | "kompres" | "unggah" | "simpan";
 
@@ -43,20 +42,8 @@ export function FotoOutlet({
   const sibuk = tahap !== "diam";
 
   async function proses(file: File) {
-    let key: string | null = null;
-    let terunggah = false;
     try {
-      setTahap("kompres");
-      const blob = await kompresFoto(file, BATAS_UKURAN_FOTO);
-
-      const url = await mintaUrlUnggahFoto(outletId, blob.size);
-      if (!url.ok) throw new Error(url.pesan);
-      key = url.key;
-
-      setTahap("unggah");
-      setProgres(0);
-      await unggahDenganProgres(url.url, blob, setProgres);
-      terunggah = true;
+      const { key, blob } = await unggahFotoOutlet(outletId, file, setTahap, setProgres);
 
       setTahap("simpan");
       const hasil = await simpanFotoOutlet(outletId, key);
@@ -66,8 +53,6 @@ export function FotoOutlet({
       toast.success(hasil.pesan);
       router.refresh();
     } catch (e) {
-      // PUT gagal di tengah jalan: bersihkan objek yang mungkin sudah tertulis (best-effort).
-      if (key && !terunggah) void batalkanUnggahFoto(outletId, key);
       toast.error((e as Error).message || "Foto gagal disimpan.");
     } finally {
       setTahap("diam");

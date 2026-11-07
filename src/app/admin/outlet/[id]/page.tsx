@@ -14,6 +14,7 @@ import { muatSaranOutlet } from "@/lib/outlet/saran";
 import { buatUrlLihat } from "@/lib/r2/foto";
 import { r2Siap } from "@/lib/r2/klien";
 import { createClient } from "@/lib/supabase/server";
+import type { RiwayatCek } from "@/lib/validasi/cek-outlet";
 import { KOLOM_DETAIL_OUTLET, skemaIdOutlet, type DetailOutlet } from "@/lib/validasi/outlet";
 
 export const metadata: Metadata = { title: "Detail outlet" };
@@ -26,15 +27,8 @@ export default async function HalamanDetailOutlet({ params }: { params: Promise<
   const supabase = await createClient();
   const [outletQ, riwayatQ, saran] = await Promise.all([
     supabase.from("outlet").select(KOLOM_DETAIL_OUTLET).eq("id", id).maybeSingle<DetailOutlet>(),
-    // Riwayat cek outlet (modul 4.15); kosong sampai modul itu dipakai.
-    supabase
-      .from("cek_outlet_item")
-      .select("id, status, catatan_temuan, dicek_pada, cek_outlet(nama, tanggal_rencana)")
-      .eq("outlet_id", id)
-      .not("dicek_pada", "is", null)
-      .order("dicek_pada", { ascending: false })
-      .limit(20)
-      .returns<BarisRiwayatCek[]>(),
+    // Riwayat cek outlet (modul 4.15), 50 terbaru.
+    supabase.rpc("riwayat_cek_outlet", { p_outlet_id: id }),
     muatSaranOutlet(supabase),
   ]);
 
@@ -51,6 +45,13 @@ export default async function HalamanDetailOutlet({ params }: { params: Promise<
 
   const siap = r2Siap();
   const urlFoto = siap && outlet.foto_path ? await buatUrlLihat(outlet.foto_path) : null;
+  if (riwayatQ.error) console.error("[outlet] riwayat_cek_outlet gagal", { code: riwayatQ.error.code, message: riwayatQ.error.message });
+  const riwayat: BarisRiwayatCek[] = await Promise.all(
+    ((riwayatQ.data as RiwayatCek[] | null) ?? []).map(async (r) => ({
+      ...r,
+      url_foto: siap && r.foto_path ? await buatUrlLihat(r.foto_path) : null,
+    })),
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
@@ -76,7 +77,7 @@ export default async function HalamanDetailOutlet({ params }: { params: Promise<
               <FormOutlet key={outlet.diubah_pada} outlet={outlet} saranZona={saran.zona} saranSektor={saran.sektor} />
             </CardContent>
           </Card>
-          <RiwayatCekOutlet data={riwayatQ.data ?? []} galat={!!riwayatQ.error} />
+          <RiwayatCekOutlet data={riwayat} galat={!!riwayatQ.error} />
         </div>
         <div className="order-1 space-y-4 lg:order-2">
           <Card>

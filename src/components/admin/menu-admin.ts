@@ -6,6 +6,7 @@ import {
   FileChartColumn,
   HandCoins,
   LayoutDashboard,
+  MapPinCheck,
   PackageOpen,
   ReceiptText,
   Settings,
@@ -39,6 +40,7 @@ export const MENU_ADMIN: GrupMenu[] = [
     item: [
       { judul: "Bon Stok", url: "/admin/bon-stok", ikon: PackageOpen },
       { judul: "Rekap Harian", url: "/admin/rekap-harian", ikon: ClipboardList },
+      { judul: "Cek Outlet", url: "/admin/cek-outlet", ikon: MapPinCheck },
     ],
   },
   {

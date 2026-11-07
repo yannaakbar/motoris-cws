@@ -14,9 +14,18 @@ import { buatPeta, penandaPosisi, WARNA } from "./peta-dasar";
 type PropTitik = { id: string; nama: string; kode: string | null; ada_foto: boolean };
 type Terpilih = PropTitik & { lat: number; lng: number };
 
+export type ModePilih = {
+  /** id outlet yang sedang dipilih (digambar kuning berbingkai hitam) */
+  pilihan: ReadonlySet<string>;
+  /** id outlet yang sudah ada di daftar (tidak bisa dipilih lagi) */
+  terkunci?: ReadonlySet<string>;
+  onPilih: (t: { id: string; nama: string; kode: string | null }, pilih: boolean) => void;
+};
+
 // ±13.800 titik dikelompokkan di client dengan supercluster; yang digambar hanya klaster/titik
 // di area layar (dihitung ulang tiap geser/zoom), sehingga peta tetap ringan di HP.
-export function PetaOutlet({ titik }: { titik: TitikOutlet[] }) {
+// Dengan `pilih` (modul 4.15), kartu titik menampilkan tombol Pilih/Batalkan, bukan Buka detail.
+export function PetaOutlet({ titik, pilih }: { titik: TitikOutlet[]; pilih?: ModePilih }) {
   const elemen = useRef<HTMLDivElement>(null);
   const peta = useRef<L.Map | null>(null);
   const lapisan = useRef<L.LayerGroup | null>(null);
@@ -62,18 +71,19 @@ export function PetaOutlet({ titik }: { titik: TitikOutlet[] }) {
           .on("click", () => p.flyTo([lat, lng], Math.min(indeks.getClusterExpansionZoom(id), 18)))
           .addTo(lap);
       } else {
+        const dipilih = pilih?.pilihan.has(prop.id) || pilih?.terkunci?.has(prop.id);
         L.circleMarker([lat, lng], {
-          radius: 7,
-          color: WARNA.kuning,
-          weight: 2,
-          fillColor: prop.ada_foto ? WARNA.hitam : WARNA.abu,
+          radius: dipilih ? 9 : 7,
+          color: dipilih ? WARNA.hitam : WARNA.kuning,
+          weight: dipilih ? 3 : 2,
+          fillColor: dipilih ? WARNA.kuning : prop.ada_foto ? WARNA.hitam : WARNA.abu,
           fillOpacity: 1,
         })
           .on("click", () => setTerpilih({ id: prop.id, nama: prop.nama, kode: prop.kode, ada_foto: prop.ada_foto, lat, lng }))
           .addTo(lap);
       }
     }
-  }, [indeks]);
+  }, [indeks, pilih]);
 
   // Buat peta sekali.
   useEffect(() => {
@@ -89,7 +99,7 @@ export function PetaOutlet({ titik }: { titik: TitikOutlet[] }) {
     };
   }, []);
 
-  // Data/filter berubah: muat ulang klaster dan arahkan ke semua titik.
+  // Data/filter berubah: arahkan ke semua titik.
   useEffect(() => {
     const p = peta.current;
     if (!p) return;
@@ -98,12 +108,18 @@ export function PetaOutlet({ titik }: { titik: TitikOutlet[] }) {
       const batas = L.latLngBounds(titik.map(([, lat, lng]) => [lat, lng] as [number, number]));
       p.fitBounds(batas, { padding: [24, 24], maxZoom: 16, animate: false });
     }
+  }, [titik]);
+
+  // Gambar ulang klaster saat data/pilihan berubah dan tiap geser/zoom.
+  useEffect(() => {
+    const p = peta.current;
+    if (!p) return;
     gambar();
     p.on("moveend", gambar);
     return () => {
       p.off("moveend", gambar);
     };
-  }, [titik, gambar]);
+  }, [gambar]);
 
   async function lokasiSaya() {
     setMencari(true);
@@ -158,9 +174,28 @@ export function PetaOutlet({ titik }: { titik: TitikOutlet[] }) {
             </Button>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <Button asChild className="h-11">
-              <Link href={`/admin/outlet/${terpilih.id}`}>Buka detail</Link>
-            </Button>
+            {pilih ? (
+              pilih.terkunci?.has(terpilih.id) ? (
+                <Button className="h-11" disabled>
+                  Sudah di daftar
+                </Button>
+              ) : (
+                <Button
+                  className="h-11"
+                  variant={pilih.pilihan.has(terpilih.id) ? "outline" : "default"}
+                  onClick={() => {
+                    pilih.onPilih(terpilih, !pilih.pilihan.has(terpilih.id));
+                    setTerpilih(null);
+                  }}
+                >
+                  {pilih.pilihan.has(terpilih.id) ? "Batalkan" : "Pilih"}
+                </Button>
+              )
+            ) : (
+              <Button asChild className="h-11">
+                <Link href={`/admin/outlet/${terpilih.id}`}>Buka detail</Link>
+              </Button>
+            )}
             <Button asChild variant="outline" className="h-11">
               <a href={urlArahGoogleMaps(terpilih.lat, terpilih.lng)} target="_blank" rel="noreferrer">
                 <Navigation /> Arah

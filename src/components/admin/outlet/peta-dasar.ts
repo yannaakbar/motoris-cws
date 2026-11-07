@@ -7,6 +7,10 @@ export const WARNA = {
   kuning: "#facc15",
   abu: "#a1a1aa",
   biru: "#2563eb",
+  // Warna status cek outlet (sama dengan token success/warning/destructive, bukan kuning merek).
+  hijau: "#16a34a",
+  oranye: "#f97316",
+  merah: "#dc2626",
 } as const;
 
 /** Peta dasar OpenStreetMap (atribusi wajib). */

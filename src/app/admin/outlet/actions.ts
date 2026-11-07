@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { PESAN_GALAT_SISTEM } from "@/lib/auth/konstanta";
 import { cekPeranAksi } from "@/lib/auth/sesi";
-import { buatUrlLihat, buatUrlUnggah, hapusObjek } from "@/lib/r2/foto";
+import { buatUrlLihat, buatUrlUnggah } from "@/lib/r2/foto";
+import { hapusFotoBilaTakDipakai } from "@/lib/r2/hapus-aman";
 import { r2Siap } from "@/lib/r2/klien";
 import { createClient } from "@/lib/supabase/server";
 import { galatPerField, type GalatField } from "@/lib/validasi/auth";
@@ -126,7 +127,8 @@ export async function mintaUrlUnggahFoto(outletId: string, ukuran: number): Prom
 export type HasilSimpanFoto = { ok: true; pesan: string; urlLihat: string | null } | { ok: false; pesan: string };
 
 /**
- * Langkah 2 (setelah PUT ke R2 sukses): catat foto di database, lalu hapus foto lama dari R2.
+ * Langkah 2 (setelah PUT ke R2 sukses): catat foto di database, lalu hapus foto lama dari R2 —
+ * hanya bila tidak lagi dirujuk outlet maupun riwayat cek outlet (aturan foto R2, keputusan No. 37).
  * Bila pencatatan gagal, objek yang baru diunggah dihapus (best-effort) agar tidak jadi foto yatim.
  */
 export async function simpanFotoOutlet(outletId: string, key: string): Promise<HasilSimpanFoto> {
@@ -139,11 +141,11 @@ export async function simpanFotoOutlet(outletId: string, key: string): Promise<H
   const supabase = await createClient();
   const { data: lama, error } = await supabase.rpc("simpan_foto_outlet", { p_id: outletId, p_foto_path: key });
   if (error) {
-    await hapusObjek(key);
+    await hapusFotoBilaTakDipakai(supabase, key);
     const h = galatDb("simpan foto", error);
     return { ok: false, pesan: h.pesan };
   }
-  if (typeof lama === "string" && lama) await hapusObjek(lama);
+  if (typeof lama === "string" && lama) await hapusFotoBilaTakDipakai(supabase, lama);
 
   segarkan(outletId);
   return { ok: true, pesan: "Foto outlet disimpan.", urlLihat: await buatUrlLihat(key) };
@@ -155,7 +157,6 @@ export async function batalkanUnggahFoto(outletId: string, key: string): Promise
   if (!akses.ok) return;
   if (!skemaIdOutlet.safeParse(outletId).success || !polaKeyFoto(outletId).test(key)) return;
   const supabase = await createClient();
-  const { data } = await supabase.from("outlet").select("foto_path").eq("id", outletId).maybeSingle();
-  // Jangan pernah menghapus foto yang sedang dipakai.
-  if (data && data.foto_path !== key) await hapusObjek(key);
+  // Jangan pernah menghapus foto yang sedang dipakai outlet atau riwayat cek.
+  await hapusFotoBilaTakDipakai(supabase, key);
 }
