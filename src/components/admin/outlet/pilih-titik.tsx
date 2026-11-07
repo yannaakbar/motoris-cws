@@ -39,7 +39,8 @@ export function PilihTitik({
 
   useEffect(() => {
     if (!elemen.current) return;
-    const p = buatPeta(elemen.current, PUSAT_BAWAAN, 13);
+    // Roda mouse tidak menzoom peta agar halaman form tetap bisa digulir; zoom lewat tombol +/− atau cubit.
+    const p = buatPeta(elemen.current, PUSAT_BAWAAN, 13, { scrollWheelZoom: false });
     peta.current = p;
     const pasang = (ll: L.LatLng) => {
       if (nonaktifRef.current) return;
