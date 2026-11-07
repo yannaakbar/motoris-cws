@@ -284,3 +284,44 @@ Balasan JSON: `penerima`, `terkirim`, `sudah_dikirim` (sudah dikirim hari ini), 
 - **Status "Ditolak browser"**: izin notifikasi situs diblokir; ubah di pengaturan situs Chrome lalu muat ulang.
 - **Jadwal tidak jalan**: `cron.job_run_details` & `net._http_response` (lihat `docs/notifikasi_penjadwal.sql`).
 - **Sesi habis**: notifikasi yang diketuk membuka halaman login; setelah login motoris diarahkan ke halaman tujuan.
+
+## 7. Foto outlet di Cloudflare R2 (modul 4.14, keputusan No. 36)
+
+Foto outlet disimpan di bucket R2 **private**. Browser mengunggah langsung ke R2 lewat presigned URL
+(PUT 5 menit) yang dibuat server; foto ditampilkan lewat presigned GET 10 menit. Kunci R2 hanya di server.
+
+### 7a. Membuat bucket & kunci (sekali)
+1. Cloudflare dashboard → **R2** → **Create bucket**, mis. `motoris-outlet` (lokasi otomatis). Jangan aktifkan
+   akses publik (public bucket / r2.dev).
+2. **R2 → Manage R2 API Tokens → Create API token**: izin **Object Read & Write**, batasi ke bucket di atas.
+   Catat *Access Key ID* dan *Secret Access Key* (hanya ditampilkan sekali) serta *Account ID*.
+3. Bucket → **Settings → CORS Policy → Add/Edit**, isi (ganti alamat Vercel):
+```json
+[
+  {
+    "AllowedOrigins": ["https://<aplikasi-anda>.vercel.app", "http://localhost:3000"],
+    "AllowedMethods": ["PUT", "GET"],
+    "AllowedHeaders": ["content-type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+   Bila memakai domain sendiri, tambahkan juga ke `AllowedOrigins`. Uji dari HP lewat IP lokal
+   (`http://192.168.x.x:3000`) perlu origin itu juga, tetapi kamera/lokasi hanya jalan di HTTPS atau localhost.
+
+### 7b. Env (tanpa `NEXT_PUBLIC_`)
+Isi di `.env.local` dan di Vercel → Settings → Environment Variables (**Production**), lalu redeploy:
+```
+R2_ACCOUNT_ID=<account id>
+R2_ACCESS_KEY_ID=<access key id>
+R2_SECRET_ACCESS_KEY=<secret access key>
+R2_BUCKET=motoris-outlet
+```
+Bila env belum lengkap, halaman outlet tetap jalan dan kartu foto menampilkan "Penyimpanan foto belum diatur".
+
+### 7c. Masalah umum
+- **Unggah ditolak (HTTP 403)**: kunci salah/kedaluwarsa, token tidak punya izin tulis bucket itu, atau URL
+  lewat 5 menit. **Galat CORS di konsol**: origin belum ada di CORS Policy (perhatikan http/https & port).
+- **Foto tidak tampil**: URL lihat berumur 10 menit; muat ulang halaman.
+- Foto lama dihapus otomatis setelah foto baru tersimpan; bila penghapusan gagal hanya dicatat di log server
+  (`[r2] gagal menghapus objek`).
