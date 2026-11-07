@@ -51,3 +51,6 @@ next-env.d.ts
 
 # Data migrasi dari Google Sheets: CSV, laporan, dan daftar password hanya lokal.
 /data-migrasi/
+
+# Skrip data dummy lokal (tidak di-commit).
+/supabase/data_dummy/
