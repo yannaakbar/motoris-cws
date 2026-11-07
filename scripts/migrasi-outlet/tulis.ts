@@ -23,6 +23,33 @@ export async function jumlahImporLama(db: Client): Promise<number> {
   return Number((await db.query("select count(*) as n from public.outlet where dibuat_oleh is null")).rows[0].n);
 }
 
+export type Penghalang = { jumlah: number; contoh: { kode: string | null; nama: string; sebab: string }[] };
+
+/**
+ * Outlet hasil impor yang sudah disentuh setelah impor (diubah admin, punya foto, atau dirujuk cek outlet).
+ * Selama ada, --timpa ditolak tanpa menghapus apa pun (aturan sama di hapus_outlet.sql).
+ */
+export async function cariPenghalang(db: Client): Promise<Penghalang> {
+  const res = await db.query<{ jumlah: string; kode: string | null; nama: string; sebab: string }>(
+    `with t as (
+       select o.kode_outlet as kode, o.nama_outlet as nama,
+              concat_ws(', ',
+                case when o.diubah_oleh is not null then 'diubah admin' end,
+                case when o.foto_path is not null then 'punya foto' end,
+                case when exists (select 1 from public.cek_outlet_item i where i.outlet_id = o.id) then 'dipakai cek outlet' end) as sebab
+       from public.outlet o
+       where o.dibuat_oleh is null
+     )
+     select count(*) over () as jumlah, kode, nama, sebab from t where sebab <> ''
+     order by kode nulls last, nama limit 5`);
+  return { jumlah: Number(res.rows[0]?.jumlah ?? 0), contoh: res.rows.map(({ kode, nama, sebab }) => ({ kode, nama, sebab })) };
+}
+
+export function pesanPenghalang(p: Penghalang): string {
+  return `Ditolak, tidak ada yang dihapus: ${p.jumlah} outlet hasil impor sudah disentuh setelah impor. Contoh: ` +
+    p.contoh.map((c) => `${c.kode ?? "(tanpa kode)"} ${c.nama} (${c.sebab})`).join("; ");
+}
+
 /** Baris yang id atau kodenya sudah ada di database (mis. outlet tambahan admin) → ditolak, bukan ditimpa. */
 async function pisahKonflik(db: Client, outlet: OutletImpor[]): Promise<{ aman: OutletImpor[]; konflik: HasilTulis["konflikDb"] }> {
   const res = await db.query<{ id: string; kode: string | null; nama: string }>(
@@ -48,6 +75,10 @@ export async function tulisOutlet(db: Client, data: DataOutlet, timpa: number): 
 
   let dihapusTimpa = 0;
   if (timpa > 0) {
+    // Dicek ulang di dalam transaksi (kunci tabel) agar tidak ada perubahan admin di antara cek dan hapus.
+    await db.query("lock table public.outlet in share row exclusive mode");
+    const p = await cariPenghalang(db);
+    if (p.jumlah > 0) throw new Error(pesanPenghalang(p));
     await setMode(db, "hapus");
     dihapusTimpa = (await db.query("delete from public.outlet where dibuat_oleh is null")).rowCount ?? 0;
   }

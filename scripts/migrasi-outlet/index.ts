@@ -11,7 +11,7 @@ import pg from "pg";
 import { GalatFormat } from "../migrasi/format.ts";
 import { bacaOutlet, type DataOutlet } from "./baca.ts";
 import { tulisLaporan } from "./laporan.ts";
-import { jumlahImporLama, tulisOutlet, type HasilTulis } from "./tulis.ts";
+import { cariPenghalang, jumlahImporLama, pesanPenghalang, tulisOutlet, type HasilTulis } from "./tulis.ts";
 
 const argumen = process.argv.slice(2);
 const opsi = (nama: string) => argumen.find((a) => a.startsWith(`--${nama}=`))?.split("=")[1];
@@ -75,9 +75,13 @@ async function main(): Promise<number> {
     if (lama > 0 && !timpa) {
       throw new Error(`Sudah ada ${lama} outlet hasil impor. Pakai --timpa (menghapus dan mengimpor ulang), atau jalankan scripts/migrasi-outlet/hapus_outlet.sql`);
     }
+    if (lama > 0) {
+      const p = await cariPenghalang(db);
+      if (p.jumlah > 0) throw new Error(pesanPenghalang(p));
+    }
     if (tulis && !(await tanya(
       `Akan MENULIS ${data.outlet.length} outlet ke database ${hostDb()}${
-        lama > 0 ? ` dan MENGHAPUS ${lama} outlet hasil impor sebelumnya (perubahan admin & foto di outlet itu ikut hilang)` : ""}.`,
+        lama > 0 ? ` dan MENGHAPUS ${lama} outlet hasil impor sebelumnya (belum ada yang diubah admin, berfoto, atau dipakai cek outlet)` : ""}.`,
       lama > 0 ? "TIMPA" : "TULIS"))) {
       console.log("Dibatalkan.");
       return 1;
