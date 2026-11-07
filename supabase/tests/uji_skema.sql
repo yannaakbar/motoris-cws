@@ -3355,4 +3355,154 @@ select pg_temp.cek(public._catat_terkirim(pg_temp.mot26(1), 'info_kpi', '2026-11
 reset role;
 rollback;
 
+-- 29. Manajemen outlet (0029, PRD 4.14)
+-- Admin = a1, motoris = b1. Semua di-rollback. harus_gagal didefinisikan ulang (runner satu-blok).
+create or replace function pg_temp.harus_gagal(p_sql text, p_pola text, p_nama text) returns void language plpgsql as $$
+declare v_pesan text; v_kode text;
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    get stacked diagnostics v_pesan = message_text, v_kode = returned_sqlstate;
+  end;
+  if v_pesan is null then raise exception 'GAGAL: % (diterima)', p_nama; end if;
+  if v_pesan not like p_pola then raise exception 'GAGAL: % — pesan: % (%)', p_nama, v_pesan, v_kode; end if;
+  raise notice 'OK  %', p_nama;
+end $$;
+create or replace function pg_temp.o29() returns uuid language sql stable as $$ select current_setting('uji.o1')::uuid $$;
+create or replace function pg_temp.audit29() returns bigint language sql stable as $$
+  select count(*) from public.audit_log where tabel = 'outlet' and record_id = pg_temp.o29()::text $$;
+
+begin;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+set local role authenticated;
+
+-- 29a. Tambah & edit
+select set_config('uji.o1', public.simpan_outlet(null,
+  '{"nama_outlet":" Toko Uji 29 ","kode_outlet":" K29-001 ","zona":"Z29","sektor":"S29","alamat_outlet":"Jl. A","lat":"-6.97","lng":"108.48"}')::text, true);
+select pg_temp.cek((select nama_outlet = 'Toko Uji 29' and kode_outlet = 'K29-001' and status = 'aktif'
+                      and dibuat_oleh = '00000000-0000-0000-0000-0000000000a1' and diubah_oleh = dibuat_oleh
+                    from outlet where id = pg_temp.o29()), 'simpan_outlet: tambah, trim, dibuat_oleh admin');
+select pg_temp.cek(pg_temp.audit29() = 1, 'Audit INSERT outlet tercatat');
+select pg_temp.harus_gagal($$select public.simpan_outlet(null, '{"nama_outlet":"Toko Lain","kode_outlet":"k29-001"}')$$,
+  '%k29-001 sudah dipakai oleh Toko Uji 29%', 'Kode outlet ganda (beda huruf) ditolak');
+select pg_temp.harus_gagal($$insert into outlet (nama_outlet, kode_outlet) values ('Toko Lain', 'k29-001')$$,
+  '%outlet_kode_unik%', 'Index unik kode menolak insert langsung');
+select pg_temp.harus_gagal($$select public.simpan_outlet(null, '{"nama_outlet":"  "}')$$, '%Nama outlet wajib%', 'Nama kosong ditolak');
+select pg_temp.harus_gagal($$select public.simpan_outlet(null, '{"nama_outlet":"Toko B","lat":"-6.9"}')$$,
+  '%berpasangan%', 'simpan_outlet: lat tanpa lng ditolak');
+select pg_temp.harus_gagal($$insert into outlet (nama_outlet, lat) values ('Toko B', -6.9)$$,
+  '%outlet_koordinat_lengkap%', 'Tabel: lat tanpa lng ditolak');
+select pg_temp.harus_gagal($$update outlet set lng = null where id = pg_temp.o29()$$,
+  '%outlet_koordinat_lengkap%', 'Tabel: hapus lng saja ditolak');
+select pg_temp.harus_gagal($$select public.simpan_outlet(null, '{"nama_outlet":"Toko B","lat":"51.5","lng":"-0.12"}')$$,
+  '%luar wilayah Indonesia%', 'Koordinat di luar Indonesia ditolak');
+select pg_temp.harus_gagal($$select public.simpan_outlet(null, '{"nama_outlet":"Toko B","lat":"abc","lng":"108"}')$$,
+  '%harus berupa angka%', 'Koordinat bukan angka ditolak');
+select public.simpan_outlet(pg_temp.o29(),
+  '{"nama_outlet":"Toko Uji 29","kode_outlet":"K29-001","zona":"Z29","sektor":"S29","alamat_outlet":"Jl. B","lat":"-6.97","lng":"108.48"}');
+select pg_temp.cek((select alamat_outlet from outlet where id = pg_temp.o29()) = 'Jl. B' and pg_temp.audit29() = 2,
+  'simpan_outlet: edit + audit UPDATE');
+select public.simpan_outlet(pg_temp.o29(),
+  '{"nama_outlet":"Toko Uji 29","kode_outlet":"K29-001","zona":"Z29","sektor":"S29","alamat_outlet":"Jl. B","lat":"-6.97","lng":"108.48"}');
+select pg_temp.cek(pg_temp.audit29() = 2, 'Simpan tanpa perubahan tidak menambah audit');
+select pg_temp.cek(public.simpan_outlet(pg_temp.o29(),
+  '{"nama_outlet":"Toko Uji 29","kode_outlet":"k29-001","zona":"Z29","sektor":"S29","alamat_outlet":"Jl. B","lat":"-6.97","lng":"108.48"}') = pg_temp.o29(),
+  'Kode sendiri (beda huruf) boleh disimpan ulang');
+select pg_temp.harus_gagal($$select public.simpan_outlet(gen_random_uuid(), '{"nama_outlet":"X"}')$$,
+  '%tidak ditemukan%', 'Edit outlet yang tidak ada ditolak');
+
+-- 29b. Nonaktif / aktifkan
+select pg_temp.harus_gagal($$select public.nonaktifkan_outlet(pg_temp.o29(), ' ')$$, '%Alasan%wajib%', 'Nonaktif tanpa alasan ditolak');
+select public.nonaktifkan_outlet(pg_temp.o29(), 'Tutup permanen');
+select pg_temp.cek((select status = 'nonaktif' and alasan_nonaktif = 'Tutup permanen' and dinonaktifkan_pada is not null
+                    from outlet where id = pg_temp.o29()), 'nonaktifkan_outlet: status, alasan, waktu');
+select pg_temp.cek((select alasan from audit_log where tabel = 'outlet' and record_id = pg_temp.o29()::text order by id desc limit 1)
+                   = 'Tutup permanen', 'Audit nonaktif membawa alasan');
+select pg_temp.harus_gagal($$select public.nonaktifkan_outlet(pg_temp.o29(), 'lagi')$$, '%sudah nonaktif%', 'Nonaktif dua kali ditolak');
+select public.aktifkan_outlet(pg_temp.o29());
+select pg_temp.cek((select status = 'aktif' and alasan_nonaktif is null and dinonaktifkan_pada is null
+                    from outlet where id = pg_temp.o29()), 'aktifkan_outlet: kolom nonaktif dikosongkan');
+select pg_temp.harus_gagal($$select public.aktifkan_outlet(pg_temp.o29())$$, '%sudah aktif%', 'Aktifkan outlet aktif ditolak');
+select pg_temp.harus_gagal($$update outlet set status = 'nonaktif' where id = pg_temp.o29()$$,
+  '%outlet_nonaktif_lengkap%', 'Nonaktif tanpa dinonaktifkan_pada ditolak tabel');
+
+-- 29c. Foto: path wajib outlet/<outlet_id>/<uuid>.jpg
+select pg_temp.harus_gagal(format($$select public.simpan_foto_outlet(%L, %L)$$, pg_temp.o29(),
+  'outlet/' || gen_random_uuid() || '/' || gen_random_uuid() || '.jpg'), '%berpola%', 'Foto: folder outlet lain ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_foto_outlet(%L, %L)$$, pg_temp.o29(),
+  'outlet/' || pg_temp.o29() || '/' || gen_random_uuid() || '.png'), '%berpola%', 'Foto: bukan .jpg ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_foto_outlet(%L, %L)$$, pg_temp.o29(),
+  'outlet/' || pg_temp.o29() || '/foto.jpg'), '%berpola%', 'Foto: nama bukan uuid ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_foto_outlet(%L, %L)$$, pg_temp.o29(),
+  'x/outlet/' || pg_temp.o29() || '/' || gen_random_uuid() || '.jpg'), '%berpola%', 'Foto: awalan lain ditolak');
+select pg_temp.harus_gagal(format($$update outlet set foto_path = 'outlet/x.jpg' where id = %L$$, pg_temp.o29()),
+  '%outlet_foto_path_pola%', 'Tabel: foto_path salah pola ditolak');
+select set_config('uji.f1', 'outlet/' || pg_temp.o29() || '/11111111-2222-3333-4444-555555555555.jpg', true);
+select pg_temp.cek(public.simpan_foto_outlet(pg_temp.o29(), current_setting('uji.f1')) is null, 'Foto pertama: tidak ada foto lama');
+select pg_temp.cek(public.simpan_foto_outlet(pg_temp.o29(), 'outlet/' || pg_temp.o29() || '/aaaaaaaa-2222-3333-4444-555555555555.jpg')
+                   = current_setting('uji.f1'), 'Ganti foto: path lama dikembalikan');
+
+-- 29d. Hapus permanen ditolak
+select pg_temp.harus_gagal($$delete from outlet where id = pg_temp.o29()$$, '%nonaktifkan saja%', 'Admin tidak bisa hapus permanen outlet');
+
+-- 29e. Baca peta & daftar: 1.500 titik kembali utuh (bukan terpotong 1000)
+reset role;
+insert into outlet (zona, sektor, kode_outlet, nama_outlet, lat, lng)
+select 'ZD29', 'SD' || (n % 3), 'D29-' || lpad(n::text, 4, '0'), 'Dummy ' || lpad(n::text, 4, '0'), -7 + n * 0.0001, 108.5
+from generate_series(1, 1500) n;
+insert into outlet (zona, nama_outlet) values ('ZD29', 'Dummy tanpa titik');
+set local role authenticated;
+select pg_temp.cek(jsonb_array_length(public.daftar_titik_outlet('ZD29')) = 1500, 'daftar_titik_outlet: 1.500 titik semua kembali');
+select pg_temp.cek((select jsonb_array_length(e) = 6 and e ->> 3 like 'Dummy%' and e ->> 5 = 'false'
+                    from jsonb_array_elements(public.daftar_titik_outlet('ZD29')) e limit 1), 'Titik ringkas [id,lat,lng,nama,kode,ada_foto]');
+select pg_temp.cek(jsonb_array_length(public.daftar_titik_outlet('ZD29', 'SD1')) = 500
+               and jsonb_array_length(public.daftar_titik_outlet(null, null, null, 'd29-001')) = 10
+               and jsonb_array_length(public.daftar_titik_outlet(null, null, 'nonaktif', 'D29-')) = 0
+               and jsonb_array_length(public.daftar_titik_outlet(null, null, null, '%')) = 0,
+  'daftar_titik_outlet: filter sektor, cari kode, status, % literal');
+select pg_temp.cek((select (d ->> 'total')::int = 1501 and jsonb_array_length(d -> 'baris') = 50
+                       and d -> 'baris' -> 0 ->> 'nama_outlet' = 'Dummy 0051'
+                    from public.daftar_outlet('ZD29', null, null, null, 2, 50) d), 'daftar_outlet: total & halaman 2');
+select pg_temp.cek(jsonb_array_length(public.daftar_outlet('ZD29', null, null, null, 1, 5000) -> 'baris') = 200,
+  'daftar_outlet: per halaman maksimal 200');
+select pg_temp.cek((select i -> 'zona' ? 'ZD29' and i -> 'zona' ? 'Z29' and (i ->> 'tanpa_koordinat')::int >= 1
+                    from public.info_outlet() i), 'info_outlet: zona unik & ringkasan');
+
+-- 29f. Hanya admin
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000b1';
+select pg_temp.cek((select count(*) from outlet) = 0, 'Motoris tidak melihat outlet');
+select pg_temp.harus_gagal($$insert into outlet (nama_outlet) values ('Liar')$$, '%row-level security%', 'Motoris tidak bisa insert outlet');
+select pg_temp.harus_gagal($$select public.simpan_outlet(null, '{"nama_outlet":"Liar"}')$$, '%Akses ditolak%', 'Motoris: simpan_outlet ditolak');
+select pg_temp.harus_gagal(format($$select public.nonaktifkan_outlet(%L, 'x')$$, pg_temp.o29()), '%Akses ditolak%', 'Motoris: nonaktifkan ditolak');
+select pg_temp.harus_gagal(format($$select public.aktifkan_outlet(%L)$$, pg_temp.o29()), '%Akses ditolak%', 'Motoris: aktifkan ditolak');
+select pg_temp.harus_gagal(format($$select public.simpan_foto_outlet(%L, 'outlet/x.jpg')$$, pg_temp.o29()), '%Akses ditolak%', 'Motoris: simpan foto ditolak');
+select pg_temp.harus_gagal($$select public.daftar_titik_outlet()$$, '%Akses ditolak%', 'Motoris: daftar_titik_outlet ditolak');
+select pg_temp.harus_gagal($$select public.daftar_outlet()$$, '%Akses ditolak%', 'Motoris: daftar_outlet ditolak');
+select pg_temp.harus_gagal($$select public.info_outlet()$$, '%Akses ditolak%', 'Motoris: info_outlet ditolak');
+reset role;
+set local role anon;
+select pg_temp.harus_gagal($$select public.daftar_titik_outlet()$$, '%permission denied%', 'Anon tidak bisa memanggil fungsi outlet');
+reset role;
+
+-- 29g. Impor (koneksi DB langsung, app.migrasi='impor'): tanpa audit, diubah_pada sheet dipertahankan
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000a1';
+select set_config('app.migrasi', 'impor', true);
+select set_config('uji.audit_sblm', (select count(*) from audit_log where tabel = 'outlet')::text, true);
+insert into outlet (id, nama_outlet, kode_outlet, status, dinonaktifkan_pada, alasan_nonaktif, diubah_pada, dibuat_oleh)
+values ('29292929-0000-0000-0000-000000000001', 'Impor Lama', 'IMP-1', 'nonaktif', now(),
+        'Nonaktif di data lama (Maping Outlet)', '2025-03-04 10:00+07', null);
+select pg_temp.cek((select diubah_pada = '2025-03-04 10:00+07' and diubah_oleh is null and dibuat_oleh is null
+                    from outlet where id = '29292929-0000-0000-0000-000000000001'), 'Impor: diubah_pada sheet dipertahankan, pengubah null');
+select pg_temp.cek((select count(*) from audit_log where tabel = 'outlet') = current_setting('uji.audit_sblm')::bigint,
+  'Impor tidak menulis audit_log');
+select pg_temp.harus_gagal($$delete from outlet where id = '29292929-0000-0000-0000-000000000001'$$, '%nonaktifkan saja%',
+  'Pintas impor tidak membolehkan hapus');
+select set_config('app.migrasi', 'hapus', true);
+delete from outlet where id = '29292929-0000-0000-0000-000000000001';
+select pg_temp.cek(not exists (select 1 from outlet where id = '29292929-0000-0000-0000-000000000001'), 'app.migrasi=hapus: skrip boleh hapus');
+select set_config('app.migrasi', '', true);
+select pg_temp.harus_gagal($$delete from outlet where kode_outlet = 'D29-0001'$$, '%nonaktifkan saja%', 'Superuser tanpa pintas tetap tidak bisa hapus');
+rollback;
+
 \echo SEMUA UJI LULUS
