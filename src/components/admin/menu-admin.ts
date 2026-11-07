@@ -9,6 +9,7 @@ import {
   PackageOpen,
   ReceiptText,
   Settings,
+  Store,
   Target,
   TrendingUp,
   Users,
@@ -30,6 +31,7 @@ export const MENU_ADMIN: GrupMenu[] = [
       { judul: "Karyawan", url: "/admin/karyawan", ikon: Users },
       { judul: "Produk Rokok", url: "/admin/produk-rokok", ikon: Cigarette },
       { judul: "Produk Gonusa", url: "/admin/produk-gonusa", ikon: Coffee },
+      { judul: "Outlet", url: "/admin/outlet", ikon: Store },
     ],
   },
   {

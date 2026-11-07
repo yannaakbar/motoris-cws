@@ -1,15 +1,15 @@
 import type { NextConfig } from "next";
 
 // Header keamanan dasar untuk semua respons (portabel: dibaca `next start` di host mana pun).
-// Permissions-Policy: aplikasi belum memakai kamera, mikrofon, lokasi, atau pembayaran.
-// Fase 2 (4.14/4.15 foto & lokasi outlet) perlu `camera=(self)` dan `geolocation=(self)`.
+// Permissions-Policy: kamera & lokasi hanya untuk situs sendiri (foto & titik GPS outlet, 4.14/4.15);
+// mikrofon, pembayaran, USB tetap dimatikan.
 const headerKeamanan = [
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
+    value: "camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), browsing-topics=()",
   },
 ];
 
