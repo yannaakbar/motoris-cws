@@ -10,6 +10,7 @@ import {
   PackageOpen,
   ReceiptText,
   Settings,
+  ShieldCheck,
   Store,
   Target,
   TrendingUp,
@@ -63,6 +64,7 @@ export const MENU_ADMIN: GrupMenu[] = [
     item: [
       { judul: "Laporan", url: "/admin/laporan", ikon: FileChartColumn },
       { judul: "Setting", url: "/admin/setting", ikon: Settings },
+      { judul: "Sesi & Audit", url: "/admin/sesi-audit", ikon: ShieldCheck },
     ],
   },
 ];

@@ -253,7 +253,8 @@ async function nonaktifkan(id: string): Promise<HasilAksiKaryawan> {
   }
 
   // Sesi dihapus sebelum ban agar tetap terjadi walau Auth admin API gagal/melempar.
-  const { error: errSesi } = await supabase.from("sesi_aktif").delete().eq("user_id", id);
+  // paksa_logout_karyawan (0031) menghapus sesi_aktif + auth.sessions (refresh token mati) dan mencatat audit.
+  const { error: errSesi } = await supabase.rpc("paksa_logout_karyawan", { p_user_id: id, p_jenis: "nonaktif" });
   let errBan: InfoGalat | null = null;
   try {
     ({ error: errBan } = await createAdminClient().auth.admin.updateUserById(id, { ban_duration: BAN_NONAKTIF }));
@@ -311,7 +312,8 @@ async function resetPassword(id: string): Promise<HasilAksiKaryawan> {
   if (errPw) return galatAuth(errPw);
 
   const { error: errWajib } = await supabase.from("profiles").update({ wajib_ganti_password: true }).eq("id", id);
-  const { error: errSesi } = await supabase.from("sesi_aktif").delete().eq("user_id", id);
+  // Sesi lama diakhiri di semua perangkat (refresh token ikut dicabut), tercatat di audit.
+  const { error: errSesi } = await supabase.rpc("paksa_logout_karyawan", { p_user_id: id, p_jenis: "reset_password" });
   if (errWajib || errSesi) catatGalat("reset password: profil/sesi", errWajib ?? errSesi);
 
   revalidatePath(PATH);

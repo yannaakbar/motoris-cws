@@ -3758,4 +3758,253 @@ select pg_temp.harus_gagal($$insert into cek_outlet (nama, tanggal_rencana) valu
 reset role;
 rollback;
 
+-- 31. Sesi aktif & audit log (0031, PRD 4.17, keputusan No. 38)
+-- Admin a1 (pemanggil) & a31 (admin lain), motoris b1 Budi, b2 Cici, b331 Dodi. Semua di-rollback.
+create or replace function pg_temp.cek(kondisi boolean, nama text) returns void language plpgsql as $$
+begin
+  if not coalesce(kondisi, false) then raise exception 'GAGAL: %', nama; end if;
+  raise notice 'OK  %', nama;
+end $$;
+create or replace function pg_temp.harus_gagal(p_sql text, p_pola text, p_nama text) returns void language plpgsql as $$
+declare v_pesan text; v_kode text;
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    get stacked diagnostics v_pesan = message_text, v_kode = returned_sqlstate;
+  end;
+  if v_pesan is null then raise exception 'GAGAL: % (diterima)', p_nama; end if;
+  if v_pesan not like p_pola then raise exception 'GAGAL: % — pesan: % (%)', p_nama, v_pesan, v_kode; end if;
+  raise notice 'OK  %', p_nama;
+end $$;
+-- Ganti pengguna JWT (sub + session_id) di transaksi berjalan.
+create or replace function pg_temp.jadi31(p_sub text, p_sesi text) returns void language sql as $$
+  select set_config('request.jwt.claim.sub', '', true),
+         set_config('request.jwt.claims', jsonb_build_object('sub', p_sub, 'session_id', p_sesi,
+           'email', case p_sub when '00000000-0000-0000-0000-0000000000b1' then 'budi@cws.test' else 'admin@cws.test' end)::text, true);
+$$;
+create or replace function pg_temp.r31(k text) returns bigint language sql stable as $$ select current_setting('uji.r' || k)::bigint $$;
+
+begin;
+-- Data (superuser)
+insert into auth.users (id, email, raw_app_meta_data) values
+ ('00000000-0000-0000-0000-0000000031a1', 'admin31@cws.test', '{"role":"admin","nama":"Admin Tiga Satu"}'),
+ ('00000000-0000-0000-0000-0000000031b3', 'dodi31@cws.test',  '{"role":"motoris","nama":"Dodi","id_karyawan":"KRY031"}');
+update public.profiles set status = 'aktif'
+  where id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000000b2');
+delete from public.login_kunci;
+delete from public.sesi_aktif;
+delete from auth.sessions;
+insert into public.sesi_aktif (user_id, session_id, dibuat_pada, terakhir_aktif, kedaluwarsa_pada, user_agent, ip) values
+ ('00000000-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-0000000031a1', now() - interval '1 hour', now(), now() + interval '7 hours', 'Mozilla/5.0 (Windows NT 10.0) Chrome/130', '10.0.0.1'),
+ ('00000000-0000-0000-0000-0000000031a1', 'aaaaaaaa-0000-0000-0000-0000000031a2', now() - interval '2 hours', now(), now() + interval '6 hours', 'Laptop', null),
+ ('00000000-0000-0000-0000-0000000000b1', 'bbbbbbbb-0000-0000-0000-0000000031b1', now() - interval '3 hours', now(), now() + interval '5 hours', 'Mozilla/5.0 (Linux; Android 14) Chrome/130', '10.0.0.2'),
+ ('00000000-0000-0000-0000-0000000000b2', 'bbbbbbbb-0000-0000-0000-0000000031b2', now() - interval '9 hours', now() - interval '1 hour', now() - interval '1 minute', 'HP Cici', null);
+insert into auth.sessions (id, user_id) values
+ ('aaaaaaaa-0000-0000-0000-0000000031a1', '00000000-0000-0000-0000-0000000000a1'),
+ ('aaaaaaaa-0000-0000-0000-0000000031a2', '00000000-0000-0000-0000-0000000031a1'),
+ ('bbbbbbbb-0000-0000-0000-0000000031b1', '00000000-0000-0000-0000-0000000000b1'),
+ ('bbbbbbbb-0000-0000-0000-0000000031b2', '00000000-0000-0000-0000-0000000000b2'),
+ ('bbbbbbbb-0000-0000-0000-0000000031b3', '00000000-0000-0000-0000-0000000031b3');
+insert into auth.refresh_tokens (token, user_id, session_id) values
+ ('t-b1', '00000000-0000-0000-0000-0000000000b1', 'bbbbbbbb-0000-0000-0000-0000000031b1'),
+ ('t-b3', '00000000-0000-0000-0000-0000000031b3', 'bbbbbbbb-0000-0000-0000-0000000031b3');
+
+-- Baris audit terkendali (oleh admin a31): r1 UPDATE target, r2 INSERT harga, r3 DELETE slip.
+select set_config('uji.periode31', (select id::text from public.periode_kpi order by tahun, bulan limit 1), true);
+select set_config('uji.produk31', (select id::text from public.produk where kode = 'DSP'), true);
+with x as (
+  insert into public.audit_log (tabel, record_id, aksi, data_lama, data_baru, alasan, oleh, waktu)
+  values ('target_kpi', 'T-31-1', 'UPDATE',
+          jsonb_build_object('karyawan_id', '00000000-0000-0000-0000-0000000000b1', 'periode_id', current_setting('uji.periode31'), 'omset', 50, 'hk', 22),
+          jsonb_build_object('karyawan_id', '00000000-0000-0000-0000-0000000000b1', 'periode_id', current_setting('uji.periode31'), 'omset', 60, 'hk', 22),
+          'Koreksi target Uji31', '00000000-0000-0000-0000-0000000031a1', '2026-11-05 23:30:00+07')
+  returning id)
+select set_config('uji.r1', id::text, true) from x;
+with x as (
+  insert into public.audit_log (tabel, record_id, aksi, data_lama, data_baru, alasan, oleh, waktu)
+  values ('produk_harga', 'H-31-1', 'INSERT', null,
+          jsonb_build_object('berlaku_mulai', '2026-11-01', 'harga', 15000, 'produk_id', current_setting('uji.produk31')),
+          null, '00000000-0000-0000-0000-0000000031a1', '2026-11-06 00:10:00+07')
+  returning id)
+select set_config('uji.r2', id::text, true) from x;
+with x as (
+  insert into public.audit_log (tabel, record_id, aksi, data_lama, data_baru, alasan, oleh, waktu)
+  values ('slip_gaji', 'S-31-1', 'DELETE',
+          jsonb_build_object('karyawan_id', '00000000-0000-0000-0000-0000000000b1', 'bulan', 10, 'tahun', 2026, 'total', 1000000),
+          null, 'Hapus slip uji31', '00000000-0000-0000-0000-0000000031a1', '2026-11-06 10:00:00+07')
+  returning id)
+select set_config('uji.r3', id::text, true) from x;
+
+-- 31a. Anon & motoris ditolak
+set local role anon;
+select pg_temp.harus_gagal($$select public.daftar_sesi_aktif()$$, '%permission denied%', 'Anon: daftar_sesi_aktif ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout('00000000-0000-0000-0000-0000000000b1', 'alasan uji')$$, '%permission denied%', 'Anon: paksa_logout ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout_semua('alasan uji')$$, '%permission denied%', 'Anon: paksa_logout_semua ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000000b1', 'nonaktif')$$, '%permission denied%', 'Anon: paksa_logout_karyawan ditolak');
+select pg_temp.harus_gagal($$select public.daftar_audit()$$, '%permission denied%', 'Anon: daftar_audit ditolak');
+select pg_temp.harus_gagal(format($$select public.detail_audit(%s)$$, pg_temp.r31('1')), '%permission denied%', 'Anon: detail_audit ditolak');
+reset role;
+
+set local role authenticated;
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000b1', 'bbbbbbbb-0000-0000-0000-0000000031b1');
+select pg_temp.harus_gagal($$select public.daftar_sesi_aktif()$$, '%Akses ditolak%', 'Motoris: daftar_sesi_aktif ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout('00000000-0000-0000-0000-0000000000b2', 'alasan uji')$$, '%Akses ditolak%', 'Motoris: paksa_logout ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout_semua('alasan uji')$$, '%Akses ditolak%', 'Motoris: paksa_logout_semua ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000000b2', 'nonaktif')$$, '%Akses ditolak%', 'Motoris: paksa_logout_karyawan ditolak');
+select pg_temp.harus_gagal($$select public.daftar_audit()$$, '%Akses ditolak%', 'Motoris: daftar_audit ditolak');
+select pg_temp.harus_gagal(format($$select public.detail_audit(%s)$$, pg_temp.r31('1')), '%Akses ditolak%', 'Motoris: detail_audit ditolak');
+select pg_temp.harus_gagal($$select public._paksa_logout_internal('00000000-0000-0000-0000-0000000000b2', 'x')$$, '%permission denied%', 'Authenticated: _paksa_logout_internal ditolak');
+select pg_temp.harus_gagal($$select public._label_audit('x', null, '{}')$$, '%permission denied%', 'Authenticated: _label_audit ditolak');
+select pg_temp.cek((select count(*) from public.audit_log) = 0, 'Motoris: audit_log tidak terbaca');
+
+-- 31b. Daftar sesi aktif (admin a1)
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-0000000031a1');
+select pg_temp.cek(jsonb_array_length(public.daftar_sesi_aktif()) = 3, 'Daftar sesi: 3 sesi aktif');
+select pg_temp.cek(not exists (select 1 from jsonb_array_elements(public.daftar_sesi_aktif()) e
+                               where e ->> 'user_id' = '00000000-0000-0000-0000-0000000000b2'), 'Daftar sesi: sesi kedaluwarsa tidak tampil');
+select pg_temp.cek((select count(*) filter (where (e ->> 'sesi_saya')::boolean) = 1
+                       and bool_or((e ->> 'sesi_saya')::boolean and e ->> 'user_id' = '00000000-0000-0000-0000-0000000000a1')
+                    from jsonb_array_elements(public.daftar_sesi_aktif()) e), 'Daftar sesi: hanya sesi pemanggil bertanda sesi_saya');
+select pg_temp.cek((select e ->> 'role' = 'admin' and e ->> 'ip' = '10.0.0.1'
+                    from jsonb_array_elements(public.daftar_sesi_aktif()) with ordinality t(e, n) where n = 1), 'Daftar sesi: admin di atas, IP tanpa netmask');
+select pg_temp.cek((select e ->> 'id_karyawan' = 'KRY001' and e ->> 'nama' is not null
+                    from jsonb_array_elements(public.daftar_sesi_aktif()) e
+                    where e ->> 'user_id' = '00000000-0000-0000-0000-0000000000b1'), 'Daftar sesi: memuat nama & id_karyawan');
+
+-- 31c. Paksa logout satu user
+select pg_temp.harus_gagal($$select public.paksa_logout('00000000-0000-0000-0000-0000000000b1', null)$$, '%Alasan wajib%', 'Paksa logout: tanpa alasan ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout('00000000-0000-0000-0000-0000000000b1', ' ab ')$$, '%Alasan wajib%', 'Paksa logout: alasan < 3 karakter ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout('00000000-0000-0000-0000-0000000000a1', 'alasan uji')$$, '%akun sendiri%', 'Paksa logout: diri sendiri ditolak');
+select pg_temp.harus_gagal(format($$select public.paksa_logout(%L, 'alasan uji')$$, gen_random_uuid()), '%tidak ditemukan%', 'Paksa logout: pengguna tidak ada ditolak');
+select pg_temp.cek((public.paksa_logout('00000000-0000-0000-0000-0000000000b1', ' HP hilang ') ->> 'sesi_auth_dihapus')::int = 1, 'Paksa logout Budi: 1 sesi Auth dihapus');
+select pg_temp.cek(not exists (select 1 from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000b1'), 'Paksa logout: baris sesi_aktif terhapus');
+reset role;
+select pg_temp.cek(not exists (select 1 from auth.sessions where user_id = '00000000-0000-0000-0000-0000000000b1')
+               and not exists (select 1 from auth.refresh_tokens where token = 't-b1'), 'Paksa logout: auth.sessions & refresh token terhapus');
+select pg_temp.cek(exists (select 1 from auth.sessions where user_id = '00000000-0000-0000-0000-0000000000a1'), 'Paksa logout: sesi admin pemanggil tidak tersentuh');
+select pg_temp.cek((select count(*) = 1 and bool_and(aksi = 'DELETE' and alasan = 'HP hilang' and oleh = '00000000-0000-0000-0000-0000000000a1'
+                       and data_lama ->> 'session_id' = 'bbbbbbbb-0000-0000-0000-0000000031b1' and (data_lama ->> 'sesi_auth_dihapus')::int = 1
+                       and data_baru is null)
+                    from public.audit_log where tabel = 'sesi_aktif' and record_id = '00000000-0000-0000-0000-0000000000b1'),
+                   'Paksa logout tercatat di audit (DELETE, alasan di-trim, oleh admin, baris lama)');
+set local role authenticated;
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000b1', 'bbbbbbbb-0000-0000-0000-0000000031b1');
+select pg_temp.cek((select not valid and alasan = 'tidak_ada' from public.cek_sesi()), 'Setelah paksa logout cek_sesi Budi tidak valid');
+-- Login & perpanjang biasa tidak dicatat di audit
+select public.daftarkan_sesi('HP baru', null);
+select public.perpanjang_sesi();
+select public.akhiri_sesi();
+select public.daftarkan_sesi('HP baru', null);
+reset role;
+select pg_temp.cek((select count(*) from public.audit_log where tabel = 'sesi_aktif') = 1, 'Login/perpanjang/logout biasa tidak dicatat di audit');
+set local role authenticated;
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-0000000031a1');
+select pg_temp.cek((public.paksa_logout('00000000-0000-0000-0000-0000000000b1', 'HP hilang lagi') ->> 'sesi_auth_dihapus')::int = 0, 'Paksa logout: sesi aplikasi tanpa sesi Auth tetap bisa');
+select pg_temp.harus_gagal($$select public.paksa_logout('00000000-0000-0000-0000-0000000000b1', 'alasan uji')$$, '%tidak punya sesi aktif%', 'Paksa logout: user tanpa sesi ditolak');
+
+-- 31d. Paksa logout semua (default motoris saja)
+select pg_temp.harus_gagal($$select public.paksa_logout_semua('')$$, '%Alasan wajib%', 'Paksa semua: tanpa alasan ditolak');
+select pg_temp.cek((public.paksa_logout_semua('Ganti shift') ->> 'jumlah')::int = 2, 'Paksa semua: 2 motoris (sesi kedaluwarsa & sesi Auth saja ikut)');
+reset role;
+select pg_temp.cek(not exists (select 1 from auth.sessions s join public.profiles p on p.id = s.user_id where p.role = 'motoris')
+               and not exists (select 1 from public.sesi_aktif s join public.profiles p on p.id = s.user_id where p.role = 'motoris'),
+                   'Paksa semua: tidak ada sesi motoris tersisa');
+select pg_temp.cek((select count(*) from auth.sessions where user_id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000031a1')) = 2
+               and (select count(*) from public.sesi_aktif where user_id in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000031a1')) = 2,
+                   'Paksa semua (default): admin tidak tersentuh');
+select pg_temp.cek((select count(*) from public.audit_log where tabel = 'sesi_aktif' and alasan = 'Ganti shift'
+                    and record_id in ('00000000-0000-0000-0000-0000000000b2', '00000000-0000-0000-0000-0000000031b3')) = 2,
+                   'Paksa semua: satu baris audit per user');
+set local role authenticated;
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-0000000031a1');
+select pg_temp.cek((public.paksa_logout_semua('Darurat', true) ->> 'jumlah')::int = 1, 'Paksa semua termasuk admin: 1 admin lain');
+reset role;
+select pg_temp.cek(not exists (select 1 from auth.sessions where user_id = '00000000-0000-0000-0000-0000000031a1')
+               and exists (select 1 from auth.sessions where user_id = '00000000-0000-0000-0000-0000000000a1')
+               and exists (select 1 from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000a1'),
+                   'Paksa semua termasuk admin: pemanggil tetap login');
+
+-- 31e. Paksa logout dari modul Karyawan (reset password / nonaktif)
+insert into auth.sessions (id, user_id) values
+ ('bbbbbbbb-0000-0000-0000-0000000031c1', '00000000-0000-0000-0000-0000000000b1'),
+ ('bbbbbbbb-0000-0000-0000-0000000031c3', '00000000-0000-0000-0000-0000000031b3');
+insert into public.sesi_aktif (user_id, session_id, kedaluwarsa_pada)
+values ('00000000-0000-0000-0000-0000000000b1', 'bbbbbbbb-0000-0000-0000-0000000031c1', now() + interval '1 hour');
+set local role authenticated;
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-0000000031a1');
+select pg_temp.harus_gagal($$select public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000000b1', 'lain')$$, '%tidak dikenal%', 'Karyawan: jenis tidak dikenal ditolak');
+select pg_temp.harus_gagal($$select public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000000a1', 'nonaktif')$$, '%akun sendiri%', 'Karyawan: diri sendiri ditolak');
+select pg_temp.cek((public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000000b1', 'reset_password') ->> 'ada_sesi')::boolean, 'Reset password: sesi dihapus');
+update public.profiles set status = 'nonaktif' where id = '00000000-0000-0000-0000-0000000031b3';
+select pg_temp.cek((public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000031b3', 'nonaktif') ->> 'sesi_auth_dihapus')::int = 1, 'Nonaktif: sesi Auth akun nonaktif tetap dihapus');
+select pg_temp.cek(not (public.paksa_logout_karyawan('00000000-0000-0000-0000-0000000000b2', 'nonaktif') ->> 'ada_sesi')::boolean, 'Karyawan: tanpa sesi tidak ditolak');
+reset role;
+select pg_temp.cek(not exists (select 1 from auth.sessions where user_id in ('00000000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000031b3'))
+               and not exists (select 1 from public.sesi_aktif where user_id = '00000000-0000-0000-0000-0000000000b1'),
+                   'Reset password & nonaktif: auth.sessions & sesi_aktif kosong');
+select pg_temp.cek((select count(*) from public.audit_log where tabel = 'sesi_aktif' and alasan = 'Reset password oleh admin'
+                    and record_id = '00000000-0000-0000-0000-0000000000b1' and oleh = '00000000-0000-0000-0000-0000000000a1') = 1
+               and (select count(*) from public.audit_log where tabel = 'sesi_aktif' and alasan = 'Karyawan dinonaktifkan'
+                    and record_id = '00000000-0000-0000-0000-0000000031b3') = 1
+               and (select count(*) from public.audit_log where tabel = 'sesi_aktif'
+                    and record_id = '00000000-0000-0000-0000-0000000000b2' and alasan = 'Karyawan dinonaktifkan') = 0,
+                   'Reset password & nonaktif tercatat di audit (tanpa sesi tidak dicatat)');
+
+-- 31f. daftar_audit
+set local role authenticated;
+select pg_temp.jadi31('00000000-0000-0000-0000-0000000000a1', 'aaaaaaaa-0000-0000-0000-0000000031a1');
+select pg_temp.cek((select (h ->> 'total')::int = 3 and jsonb_array_length(h -> 'baris') = 3
+                       and (h -> 'baris' -> 0 ->> 'id')::bigint = pg_temp.r31('3')
+                       and (h -> 'baris' -> 2 ->> 'id')::bigint = pg_temp.r31('1')
+                       and h -> 'baris' -> 0 ->> 'nama_pengubah' = 'Admin Tiga Satu'
+                    from public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1') h), 'daftar_audit: filter oleh, total, urut terbaru, nama pengubah');
+select pg_temp.cek((select h -> 'baris' -> 2 ->> 'label' = (select nama from public.profiles where id = '00000000-0000-0000-0000-0000000000b1')
+                              || ' · ' || (select public.label_periode(bulan, tahun) from public.periode_kpi where id = current_setting('uji.periode31')::uuid)
+                       and h -> 'baris' -> 1 ->> 'label' = (select nama from public.produk where kode = 'DSP') || ' · berlaku 01-11-2026'
+                       and h -> 'baris' -> 0 ->> 'label' = (select nama from public.profiles where id = '00000000-0000-0000-0000-0000000000b1') || ' · Oktober 2026'
+                    from public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1') h), 'daftar_audit: label target_kpi / produk_harga / slip_gaji lewat id');
+select pg_temp.cek((select (h -> 'baris' -> 2 ->> 'jumlah_kolom_berubah')::int = 1 and h -> 'baris' -> 1 -> 'jumlah_kolom_berubah' = 'null'::jsonb
+                    from public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1') h), 'daftar_audit: jumlah kolom berubah (UPDATE saja)');
+select pg_temp.cek((public.daftar_audit(p_tabel => 'target_kpi', p_oleh => '00000000-0000-0000-0000-0000000031a1') ->> 'total')::int = 1, 'daftar_audit: filter tabel');
+select pg_temp.cek((public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_dari => '2026-11-06', p_sampai => '2026-11-06') ->> 'total')::int = 2,
+                   'daftar_audit: tanggal WIB (00.10 WIB 6 Nov masuk, 23.30 WIB 5 Nov tidak)');
+select pg_temp.cek((public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_sampai => '2026-11-05') ->> 'total')::int = 1, 'daftar_audit: hanya batas akhir');
+select pg_temp.cek((public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_dari => '2026-11-07') ->> 'total')::int = 0, 'daftar_audit: hanya batas awal');
+select pg_temp.cek((public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_cari => 'UJI31') ->> 'total')::int = 2, 'daftar_audit: cari alasan tanpa beda huruf');
+select pg_temp.cek((public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_cari => ' h-31 ') ->> 'total')::int = 1, 'daftar_audit: cari record_id');
+select pg_temp.cek((public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_cari => '%') ->> 'total')::int = 0
+               and (public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_cari => '_') ->> 'total')::int = 0, 'daftar_audit: % dan _ dicari sebagai huruf biasa');
+select pg_temp.cek((select (h ->> 'total')::int = 3 and jsonb_array_length(h -> 'baris') = 1 and (h -> 'baris' -> 0 ->> 'id')::bigint = pg_temp.r31('1')
+                    from public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_hal => 2, p_per_hal => 2) h), 'daftar_audit: paginasi halaman 2');
+select pg_temp.cek((select jsonb_array_length(h -> 'baris') = 0 and (h ->> 'total')::int = 3
+                    from public.daftar_audit(p_oleh => '00000000-0000-0000-0000-0000000031a1', p_hal => 9) h), 'daftar_audit: halaman di luar jangkauan kosong, total tetap');
+select pg_temp.harus_gagal($$select public.daftar_audit(p_per_hal => 0)$$, '%1–100%', 'daftar_audit: per halaman 0 ditolak');
+select pg_temp.harus_gagal($$select public.daftar_audit(p_per_hal => 101)$$, '%1–100%', 'daftar_audit: per halaman 101 ditolak');
+select pg_temp.harus_gagal($$select public.daftar_audit(p_dari => '2026-11-07', p_sampai => '2026-11-06')$$, '%tidak boleh setelah%', 'daftar_audit: dari > sampai ditolak');
+select pg_temp.cek((select count(*) = 2 from jsonb_array_elements(public.daftar_audit() -> 'pengubah') e
+                    where e ->> 'id' in ('00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000031a1')), 'daftar_audit: daftar pengubah memuat kedua admin');
+select pg_temp.cek((select bool_and(e ->> 'label' is not null)
+                    from jsonb_array_elements(public.daftar_audit(p_tabel => 'sesi_aktif') -> 'baris') e), 'daftar_audit: label sesi_aktif = nama pengguna');
+
+-- 31g. detail_audit
+select pg_temp.cek((select jsonb_array_length(d -> 'perubahan') = 1
+                       and d -> 'perubahan' -> 0 ->> 'kolom' = 'omset'
+                       and (d -> 'perubahan' -> 0 ->> 'lama')::int = 50 and (d -> 'perubahan' -> 0 ->> 'baru')::int = 60
+                       and d ->> 'alasan' = 'Koreksi target Uji31' and d ->> 'nama_pengubah' = 'Admin Tiga Satu'
+                    from public.detail_audit(pg_temp.r31('1')) d), 'detail_audit UPDATE: hanya kolom berubah (lama vs baru)');
+select pg_temp.cek((select d -> 'nama_ref' ->> '00000000-0000-0000-0000-0000000000b1' = (select nama from public.profiles where id = '00000000-0000-0000-0000-0000000000b1')
+                       and d -> 'nama_ref' ->> current_setting('uji.periode31') like 'Periode KPI %'
+                    from public.detail_audit(pg_temp.r31('1')) d), 'detail_audit: nama_ref karyawan & periode');
+select pg_temp.cek((select jsonb_array_length(d -> 'perubahan') = 3
+                       and d -> 'perubahan' -> 0 ->> 'kolom' = 'produk_id'
+                       and d -> 'perubahan' -> 0 -> 'lama' = 'null'::jsonb
+                       and d -> 'nama_ref' ->> current_setting('uji.produk31') = (select nama from public.produk where kode = 'DSP')
+                    from public.detail_audit(pg_temp.r31('2')) d), 'detail_audit INSERT: semua kolom baru, urut kolom tabel, nama produk');
+select pg_temp.cek((select jsonb_array_length(d -> 'perubahan') = 4 and bool_and(e -> 'baru' = 'null'::jsonb)
+                    from public.detail_audit(pg_temp.r31('3')) d, jsonb_array_elements(d -> 'perubahan') e group by d), 'detail_audit DELETE: semua kolom lama');
+select pg_temp.harus_gagal($$select public.detail_audit(-1)$$, '%tidak ditemukan%', 'detail_audit: id tidak ada ditolak');
+reset role;
+rollback;
+
 \echo SEMUA UJI LULUS
