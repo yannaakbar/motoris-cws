@@ -200,7 +200,9 @@ set local role anon;
 select pg_temp.cek((select count(*) from produk) + (select count(*) from profiles) = 0, 'Anon tidak melihat data');
 commit;
 
-select pg_temp.cek((select count(*) from pg_publication_tables where pubname='supabase_realtime') = 2, 'Realtime: realisasi_kpi & rekap_harian');
+select pg_temp.cek((select array_agg(tablename::text order by tablename) from pg_publication_tables where pubname='supabase_realtime')
+                   = array['insentif', 'profiles', 'realisasi_kpi', 'rekap_harian', 'slip_gaji', 'target_kpi'],
+  'Realtime: realisasi_kpi & rekap_harian (0009) + insentif, slip_gaji, target_kpi, profiles (0032)');
 -- 10. Produk Gonusa (0011)
 begin;
 set local role authenticated;
@@ -1431,6 +1433,11 @@ select pg_temp.cek((select count(*) from public.tren_harian_periode('11111111-00
                and (select call from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-03') = 79
                and (select call from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-06') = 0,
   'Tren: 5 hari kerja; 2 Nov Call 42 + 40 = 82, EC P1 21, Omset 55; 3 Nov Call 79; 6 Nov (rekap dihapus) 0');
+-- 0032: EC P2 & EC GDP ikut (EC GDP = Σ EC item produk ber-peran gdp, sama dengan realisasi).
+select pg_temp.cek((select (ec_p2, ec_gdp) = (11, 5) from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-02')
+               and (select (ec_p2, ec_gdp) = (9, 6) from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-03')
+               and (select (ec_p2, ec_gdp) = (0, 0) from public.tren_harian_periode('11111111-0000-0000-0000-000000000005') where tanggal = '2026-11-06'),
+  'Tren (0032): 2 Nov EC P2 11 + 0 = 11, EC GDP 5; 3 Nov EC P2 9, EC GDP 6; 6 Nov 0');
 commit;
 
 -- Baris realisasi belum ada sama sekali → tetap muncul dari target.
@@ -4006,5 +4013,13 @@ select pg_temp.cek((select jsonb_array_length(d -> 'perubahan') = 4 and bool_and
 select pg_temp.harus_gagal($$select public.detail_audit(-1)$$, '%tidak ditemukan%', 'detail_audit: id tidak ada ditolak');
 reset role;
 rollback;
+
+-- 32. Dashboard admin (0032, PRD 4.3): kolom tren & Realtime (data tren diuji di bagian 17, Realtime di bagian 9)
+select pg_temp.cek(pg_get_function_result('public.tren_harian_periode(uuid)'::regprocedure)
+                   = 'TABLE(tanggal date, call integer, ec_p1 integer, ec_p2 integer, ec_gdp integer, omset integer)',
+  'tren_harian_periode: kolom tanggal, call, ec_p1, ec_p2, ec_gdp, omset');
+select pg_temp.cek(not has_function_privilege('anon', 'public.tren_harian_periode(uuid)', 'execute')
+                   and has_function_privilege('authenticated', 'public.tren_harian_periode(uuid)', 'execute'),
+  'tren_harian_periode: anon tidak bisa, authenticated bisa (cek admin di dalam fungsi)');
 
 \echo SEMUA UJI LULUS
