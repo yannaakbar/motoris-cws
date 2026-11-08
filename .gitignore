@@ -54,3 +54,6 @@ next-env.d.ts
 
 # Skrip data dummy lokal (tidak di-commit).
 /supabase/data_dummy/
+
+# Setelan lokal Claude Code (izin per mesin).
+.claude/settings.local.json
