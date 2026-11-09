@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBulat, formatTanggal } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { KelompokCetakStok } from "@/lib/laporan/cetak-stok";
 import type { BarisStok, DataCetakStok } from "@/lib/validasi/laporan";
 
 function Pecah({ p }: { p: BarisStok["bawaan_pecah"] }) {
@@ -109,8 +110,9 @@ function TabelStok({ judul, baris, bantu, semuaRekap }: { judul: string; baris: 
   );
 }
 
-export function TabStok({ data }: { data: DataCetakStok }) {
-  const kosong = !data.rokok.length && !data.gonusa.length && !data.tanpa_bon_awal.length;
+export function TabStok({ data, kelompok }: { data: DataCetakStok; kelompok: KelompokCetakStok }) {
+  const { rokok, penambahan, gonusa } = kelompok;
+  const kosong = !rokok.length && !penambahan.length && !gonusa.length;
   const { sudah, total, belum } = data.rekap_motoris;
   const semuaRekap = belum.length === 0;
   return (
@@ -141,9 +143,9 @@ export function TabStok({ data }: { data: DataCetakStok }) {
         <p className="rounded-md border p-6 text-center text-base text-muted-foreground">Belum ada bon stok pada {formatTanggal(data.tanggal)}.</p>
       ) : (
         <>
-          {data.rokok.length > 0 && <TabelStok judul="Rokok (bks)" baris={data.rokok} bantu semuaRekap={semuaRekap} />}
-          {data.gonusa.length > 0 && <TabelStok judul="Kopi / Gonusa" baris={data.gonusa} bantu={false} semuaRekap={semuaRekap} />}
-          {data.tanpa_bon_awal.length > 0 && <TabelStok judul="Penambahan non flat" baris={data.tanpa_bon_awal} bantu semuaRekap={semuaRekap} />}
+          {rokok.length > 0 && <TabelStok judul="Rokok (bks)" baris={rokok} bantu semuaRekap={semuaRekap} />}
+          {penambahan.length > 0 && <TabelStok judul="Penambahan non flat" baris={penambahan} bantu semuaRekap={semuaRekap} />}
+          {gonusa.length > 0 && <TabelStok judul="Gonusa" baris={gonusa} bantu={false} semuaRekap={semuaRekap} />}
         </>
       )}
     </div>

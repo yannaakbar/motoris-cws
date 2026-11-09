@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import { TombolCetak } from "@/components/cetak/tombol-cetak";
 import { wajibPeran } from "@/lib/auth/sesi";
 import { formatBulat, formatTanggalPanjang, hariIniJakarta } from "@/lib/format";
+import { muatCetakStok } from "@/lib/laporan/cetak-stok";
 import { createClient } from "@/lib/supabase/server";
-import { NAMA_DSO, skemaTanggal, type BarisStok, type DataCetakStok } from "@/lib/validasi/laporan";
+import { NAMA_DSO, skemaTanggal, type BarisStok } from "@/lib/validasi/laporan";
 
 export const metadata: Metadata = { title: "Cetak stok" };
 
-function Bagian({ judul, satuan, baris }: { judul: string; satuan: string; baris: BarisStok[] }) {
+/** `tampilSatuan`: satuan ditulis di belakang nama, mis. "(renteng)", untuk tabel yang satuannya campur. */
+function Bagian({ judul, satuan, baris, tampilSatuan = false }: { judul: string; satuan: string; baris: BarisStok[]; tampilSatuan?: boolean }) {
   if (!baris.length) return null;
   return (
     <table className="mb-4 w-full border-collapse text-sm">
@@ -32,7 +34,7 @@ function Bagian({ judul, satuan, baris }: { judul: string; satuan: string; baris
             <td className="border border-black px-1 py-0.5 text-center text-base tabular-nums">{i + 1}</td>
             <td className="border border-black px-1 py-0.5">
               {b.label}
-              {b.bagian === "tanpa_bon_awal" && <span className="text-neutral-600"> ({b.satuan})</span>}
+              {tampilSatuan && <span className="text-neutral-600"> ({b.satuan})</span>}
             </td>
             <td className="border border-black px-1 py-0.5 text-right text-base tabular-nums whitespace-nowrap">{formatBulat(b.stok_awal)}</td>
             <td className="border border-black px-1 py-0.5 text-right text-base tabular-nums whitespace-nowrap">{formatBulat(b.penjualan)}</td>
@@ -50,9 +52,9 @@ export default async function HalamanCetakStok({ searchParams }: { searchParams:
   const param = await searchParams;
   const tanggal = skemaTanggal.safeParse(param.tanggal).success ? param.tanggal! : hariIniJakarta();
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("data_cetak_stok", { p_tanggal: tanggal });
-  if (error) throw new Error(error.message);
-  const d = data as DataCetakStok;
+  const { hasil, error } = await muatCetakStok(supabase, tanggal);
+  if (error || !hasil) throw new Error(error?.message ?? "Gagal memuat cetak stok");
+  const { rokok, penambahan, gonusa } = hasil.kelompok;
 
   return (
     <div className="mx-auto max-w-[190mm]">
@@ -64,10 +66,10 @@ export default async function HalamanCetakStok({ searchParams }: { searchParams:
         <h1 className="text-lg font-bold uppercase tracking-wide">{NAMA_DSO}</h1>
         <p className="text-base">Stok Rokok · {formatTanggalPanjang(tanggal)}</p>
       </header>
-      <Bagian judul="ROKOK" satuan="bks" baris={d.rokok} />
-      <Bagian judul="KOPI / GONUSA" satuan="renteng" baris={d.gonusa} />
-      <Bagian judul="PENAMBAHAN NON FLAT" satuan="satuan" baris={d.tanpa_bon_awal} />
-      {!d.rokok.length && !d.gonusa.length && !d.tanpa_bon_awal.length && <p className="text-center text-base">Belum ada bon stok pada tanggal ini.</p>}
+      <Bagian judul="ROKOK" satuan="bks" baris={rokok} />
+      <Bagian judul="PENAMBAHAN NON FLAT" satuan="satuan" baris={penambahan} tampilSatuan />
+      <Bagian judul="GONUSA" satuan="satuan" baris={gonusa} tampilSatuan />
+      {!rokok.length && !penambahan.length && !gonusa.length && <p className="text-center text-base">Belum ada bon stok pada tanggal ini.</p>}
     </div>
   );
 }
