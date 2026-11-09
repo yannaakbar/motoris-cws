@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { wajibPeran } from "@/lib/auth/sesi";
 import { hariIniJakarta } from "@/lib/format";
+import { muatCetakStok } from "@/lib/laporan/cetak-stok";
 import { muatInsentifGaji, muatLaporanRealisasi } from "@/lib/laporan/data";
 import { galatDb } from "@/lib/rekap/galat";
 import { createClient } from "@/lib/supabase/server";
@@ -18,7 +19,6 @@ import {
   JENIS_SETORAN,
   skemaBulanTahun,
   skemaTanggal,
-  type DataCetakStok,
   type DataSetoran,
   type InfoSetoran,
   type JenisSetoran,
@@ -91,11 +91,11 @@ async function IsiTab({ tab, param }: { tab: IdTab; param: Param }) {
   }
 
   if (tab === "stok") {
-    const { data, error } = await supabase.rpc("data_cetak_stok", { p_tanggal: tanggal });
+    const { hasil } = await muatCetakStok(supabase, tanggal);
     return (
       <div className="space-y-4">
         <PilihTanggal tab={tab} tanggal={tanggal} maks={hariIni} />
-        {error ? <GagalMuat /> : <TabStok data={data as DataCetakStok} />}
+        {hasil ? <TabStok data={hasil.data} kelompok={hasil.kelompok} /> : <GagalMuat />}
       </div>
     );
   }
