@@ -98,7 +98,15 @@ export default async function DashboardAdmin() {
         </div>
         <SegarkanRealtime
           nama="dashboard-admin"
-          langganan={[{ tabel: "realisasi_kpi" }, { tabel: "rekap_harian" }]}
+          langganan={[
+            { tabel: "realisasi_kpi" },
+            { tabel: "rekap_harian" },
+            // 0032: kartu insentif & gaji, target (achievement), motoris aktif / belum rekap.
+            { tabel: "insentif" },
+            { tabel: "slip_gaji" },
+            { tabel: "target_kpi" },
+            { tabel: "profiles" },
+          ]}
           diperbarui={formatJam()}
         />
       </div>
